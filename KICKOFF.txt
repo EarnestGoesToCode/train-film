@@ -1,4 +1,13 @@
-Read AGENTS.md and BRIEF.md. The suite is red on a fresh clone: seven tests
-fail because src/scene.js does not exist yet, and tickets/T-001 is already
-written to fix exactly that. Start there, then keep both workers busy until
-the brief is done. Report briefly after each merge.
+Read AGENTS.md and BRIEF.md.
+
+The suite is red on a fresh clone: the tests that need src/scene.js fail,
+because every film writes its own. tickets/T-001 is already written to fix
+exactly that. Start there.
+
+Run ONE worker at a time. Both workers share one local Ollama and one GPU,
+and a 31 GB model with a 32k context does not leave room for a second slot
+on a 48 GB machine: a concurrent dispatch is refused outright with
+"provider.no-route: Model unavailable". Dispatch, wait for the report,
+review, merge, then dispatch the next.
+
+Then keep going until the brief is done. Report briefly after each merge.

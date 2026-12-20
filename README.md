@@ -12,16 +12,16 @@ shot. AGENTS.md has the rules the crew works by.
 - `crew/` the dispatcher, the still helper and the stats collector.
 - `tickets/` every piece of work, one file each.
 - `dashboard.html` the film, render progress, crew metrics, contact sheet.
-- `.crew/boss.json` where the boss records its own cost (see AGENTS.md).
+- `.crew/director.json` where the director records its own cost (see AGENTS.md).
 
-## Running it with any boss
-The boss is swappable: the contract is AGENTS.md, which most agent tools
+## Running it with any director
+The director is swappable: the contract is AGENTS.md, which most agent tools
 read by default, and the workers are reached only through
 `crew/dispatch.mjs`. Nothing in the harness knows or cares which model is in
 the chair.
 
     ./setup.sh                        # once: git, the two worker worktrees
-    node render.js --all              # 900 frames and out/film.mp4
+    node render.js --all              # 1800 frames and out/film.mp4
     node crew/stats.mjs --with-tests  # refresh the dashboard's numbers
     node tools/serve.js               # dashboard.html and the live player
 

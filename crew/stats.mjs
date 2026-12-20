@@ -128,10 +128,10 @@ function runTests() {
   return { pass: Number(pass[1]), fail: Number(fail[1]) };
 }
 
-// The parsed .crew/boss.json when it exists and parses, else null. Nothing
-// here writes it: it is where a boss of any make records its own cost.
-function collectBoss() {
-  try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.crew', 'boss.json'), 'utf8')); } catch { return null; }
+// The parsed .crew/director.json when it exists and parses, else null. Nothing
+// here writes it: it is where a director of any make records its own cost.
+function collectDirector() {
+  try { return JSON.parse(fs.readFileSync(path.join(ROOT, '.crew', 'director.json'), 'utf8')); } catch { return null; }
 }
 
 function printTable(workers, totals) {
@@ -173,7 +173,7 @@ function main(argv) {
     tickets: collectTickets(),
     frames: collectFrames(),
     tests: withTests ? runTests() : null,
-    boss: collectBoss(),
+    director: collectDirector(),
   };
 
   fs.mkdirSync(path.dirname(outPath), { recursive: true });

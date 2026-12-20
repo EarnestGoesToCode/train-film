@@ -85,7 +85,7 @@
       color: #8b95a3;
       font-weight: 600;
     }
-    .boss-line {
+    .director-line {
       margin-top: 2px;
       font-variant-numeric: tabular-nums;
     }
@@ -294,15 +294,15 @@
         el.append(line);
       }
 
-      // The boss block has no fixed shape: show whatever keys it has.
-      if (stats.boss && typeof stats.boss === 'object' && !Array.isArray(stats.boss)) {
+      // The director block has no fixed shape: show whatever keys it has.
+      if (stats.director && typeof stats.director === 'object' && !Array.isArray(stats.director)) {
         const heading = document.createElement('h3');
-        heading.textContent = 'Boss';
+        heading.textContent = 'Director';
         el.append(heading);
-        for (const [key, value] of Object.entries(stats.boss)) {
+        for (const [key, value] of Object.entries(stats.director)) {
           if (typeof value === 'string' || typeof value === 'number') {
             const line = document.createElement('div');
-            line.className = 'boss-line';
+            line.className = 'director-line';
             line.textContent = `${key}: ${typeof value === 'number' ? fmt(value) : value}`;
             el.append(line);
           }
