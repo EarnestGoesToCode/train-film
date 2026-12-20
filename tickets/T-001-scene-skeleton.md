@@ -1,4 +1,4 @@
-Status: open
+Status: in progress (qwen-1)
 
 # T-001: Scene skeleton, and the suite green again
 
