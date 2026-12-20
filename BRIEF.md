@@ -1,7 +1,7 @@
 # Brief: a night train, drawn in 2D, that looks 3D
 
 ## Goal
-A 30-second, one-take shot at 1280x720, 30 fps (900 frames), that looks like
+A 30-second, one-take shot at 1280x720, 60 fps (1800 frames), that looks like
 a real 3D scene filmed by a drone, but is drawn with plain 2D drawing: no
 WebGL, no 3D library. Depth comes from tricks the crew writes itself:
 perspective projection, painter's order, parallax, atmospheric haze,
@@ -21,25 +21,28 @@ over the river. The camera is a drone: high and wide to begin with, then
 dropping, closing, swinging round to run alongside the train, and finally
 picking one lit window and going through it into an empty carriage.
 
-### Beats, with frame numbers
-- **0–180 (0–6 s) — the valley.** High and wide. Snow, cliff, the trestle
-  bridge, the frozen river beneath it, the moon. The tunnel mouth is a
-  black hole in the cliff. A glow grows inside it and spills onto the snow
-  at its lip. Nothing else moves but the snow.
-- **180–390 (6–13 s) — out.** The train bursts from the tunnel, headlight
-  raking the snow, and runs onto the bridge. The drone drops and swings to
-  the side, so the bridge trusses cut across the frame in fast near-field
-  parallax against the slow valley behind.
-- **390–660 (13–22 s) — alongside.** The drone matches the train's speed
-  and closes on it. Snow streaks past the lens, big and fast and out of
-  focus near, small and slow far. The carriage windows beat past: warm
-  amber rectangles, the only warm thing in a blue film.
-- **660–899 (22–30 s) — through.** The drone picks one window, closes, and
-  passes through the glass. The exposure ramps from cold blue to warm
-  amber as it goes. Inside: an empty carriage, and it holds there. The last
-  two seconds, the carriage enters the next tunnel: the windows go black,
-  the interior lights are suddenly the only light, and the film ends on the
+### Beats, in seconds
+- **0–6 s — the valley.** High and wide. Snow, cliff, the trestle bridge,
+  the frozen river beneath it, the moon. The tunnel mouth is a black hole
+  in the cliff. A glow grows inside it and spills onto the snow at its lip.
+  Nothing else moves but the snow.
+- **6–13 s — out.** The train bursts from the tunnel, headlight raking the
+  snow, and runs onto the bridge. The drone drops and swings to the side,
+  so the bridge trusses cut across the frame in fast near-field parallax
+  against the slow valley behind.
+- **13–22 s — alongside.** The drone matches the train's speed and closes
+  on it. Snow streaks past the lens, big and fast and out of focus near,
+  small and slow far. The carriage windows beat past: warm amber
+  rectangles, the only warm thing in a blue film.
+- **22–30 s — through.** The drone picks one window, closes, and passes
+  through the glass. The exposure ramps from cold blue to warm amber as it
+  goes. Inside: an empty carriage, and it holds there. The last two
+  seconds, the carriage enters the next tunnel: the windows go black, the
+  interior lights are suddenly the only light, and the film ends on the
   empty seats.
+
+Seconds, never frames. The rate is set in one place and the beats must
+survive a change to it.
 
 ## Empty, but lively
 "Empty but lively" is the point of the ending, and it is the easiest thing
@@ -65,7 +68,7 @@ one place instead of a set of separate animations.
 ## What makes it read as 3D
 The crew must earn depth; nothing in the stack gives it for free.
 
-- **The drone move.** One continuous camera path for all 900 frames. A
+- **The drone move.** One continuous camera path for the whole film. A
   moving camera is the single strongest depth cue, because everything
   parallaxes at its own rate.
 - **The tunnel.** A dark-to-light reveal, and a headlight cone of lit air
@@ -92,12 +95,34 @@ The crew must earn depth; nothing in the stack gives it for free.
    dead, and must never form a visible grid or repeat. Test it on a still
    and on three frames in a row.
 
+## Smoothness
+This is the thing the last film got wrong, so it is a requirement here and
+not a polish round.
+
+Thirty frames a second strobes on a drifting camera, and frame rate alone
+does not fix it: an instantaneous sample carries no motion blur, so
+anything fast flickers however often you sample it. So:
+
+- **60 fps.** `FPS` and `FRAMES` live in `src/film.js` and nowhere else.
+  Every timeline function works in seconds or in normalized progress, so
+  the rate can change without moving the shot.
+- **A shutter.** Each output frame is the average of two renders taken
+  across a 180-degree shutter, so `renderFrame` must accept a fractional
+  frame number from the start. Nothing may assume an integer.
+- **No crawling detail.** Per-pixel detail fades with distance, and no pass
+  may shimmer between consecutive frames. Test any new pass on three frames
+  in a row, not one.
+
+The last film also read as slow in its first third, which is a different
+fault: nothing entered, left or changed scale for ten seconds. Every beat
+above has to earn its time.
+
 ## How it is built (zero installs)
 - Plain JavaScript (ES modules) that runs in Node and in a browser.
 - The renderer draws into its own RGBA pixel buffer. Node writes frames as
   PNG with the built-in zlib, so no npm packages are needed.
 - `node render.js --frame 450` writes one still to out/frame-0450.png.
-- `node render.js --all` writes all 900 frames and, if ffmpeg is present,
+- `node render.js --all` writes every frame and, if ffmpeg is present,
   joins them into out/film.mp4 while keeping out/progress.json current.
 - `index.html` plays the same scene live in a browser through a canvas.
 - `node tools/contact-sheet.js` renders twenty frames across the film into
@@ -126,7 +151,7 @@ shaft hidden behind scene depth (src/beam.js with `sceneDepth`), and
 parallax wave bands with a distance fade (src/sea.js).
 
 ## Suggested ticket order
-The boss decides; this is a starting shape.
+The director decides; this is a starting shape.
 
 1. Scene skeleton: `src/scene.js`, `env.js`, `timeline.js` and a camera
    path, rendering a flat night sky. Gets the suite green. (T-001 is written.)
@@ -145,14 +170,15 @@ The boss decides; this is a starting shape.
 9. The carriage interior: the set, the sway, and everything that reads
    from it.
 10. The timeline over 30 s, and index.html.
-11. Polish rounds, chosen by the boss from contact sheets.
+11. Polish rounds, chosen by the director from contact sheets.
 
-## How the boss checks work
+## How the director checks work
 - Tests: `./test.sh` must pass.
-- Looks: after each visual ticket, the boss looks at one still, the frame
+- Looks: after each visual ticket, the director looks at one still, the frame
   that shows the change best. Flat or wrong is a send-back, with numbers.
-- Speed: one frame under 1 second, so the full film takes under 15 minutes.
+- Speed: a frame under 2 seconds including both shutter samples, so the
+  whole film renders in well under half an hour.
 
 ## Budget
-The boss keeps its messages short and reviews stills and contact sheets,
+The director keeps its messages short and reviews stills and contact sheets,
 not every line of code.
