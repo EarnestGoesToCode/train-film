@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Lighthouse dashboard</title>
+  <style>
+    html, body {
+      margin: 0;
+      min-height: 100%;
+      background: #0a0d12;
+      color: #cfd6e0;
+      font-family: system-ui, sans-serif;
+    }
+    body {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 22px;
+      padding: 16px;
+      box-sizing: border-box;
+    }
+    h1 {
+      margin: 0;
+      font-size: 20px;
+      font-weight: 600;
+      letter-spacing: 3px;
+    }
+    section {
+      width: min(100%, 960px);
+    }
+    h2 {
+      margin: 0 0 8px;
+      font-size: 13px;
+      font-weight: 600;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: #8b95a3;
+    }
+    h3 {
+      margin: 12px 0 4px;
+      font-size: 13px;
+      font-weight: 600;
+      color: #8b95a3;
+    }
+    video, img {
+      display: block;
+      width: 100%;
+      height: auto;
+      background: #000;
+    }
+    .note {
+      margin-top: 6px;
+      color: #9aa4b2;
+      font-variant-numeric: tabular-nums;
+    }
+    .quiet {
+      color: #66707f;
+    }
+    .bar {
+      height: 10px;
+      border-radius: 5px;
+      background: #1a212c;
+      overflow: hidden;
+    }
+    .bar > div {
+      height: 100%;
+      width: 0;
+      background: #d9a648;
+    }
+    table {
+      border-collapse: collapse;
+      width: 100%;
+      font-variant-numeric: tabular-nums;
+    }
+    th, td {
+      padding: 3px 8px;
+      border-bottom: 1px solid #1a212c;
+      text-align: right;
+    }
+    th:first-child, td:first-child {
+      text-align: left;
+    }
+    th {
+      color: #8b95a3;
+      font-weight: 600;
+    }
+    .boss-line {
+      margin-top: 2px;
+      font-variant-numeric: tabular-nums;
+    }
+  </style>
+</head>
+<body>
+  <h1>Dashboard</h1>
+  <section>
+    <h2>The film</h2>
+    <div id="film" class="quiet">No film yet.</div>
+  </section>
+  <section>
+    <h2>Progress</h2>
+    <div id="progress" class="quiet">No render running.</div>
+  </section>
+  <section>
+    <h2>The crew</h2>
+    <div id="crew" class="quiet">No crew stats yet.</div>
+  </section>
+  <section>
+    <h2>The contact sheet</h2>
+    <div id="sheet" class="quiet">No contact sheet yet.</div>
+  </section>
+  <script type="module">
+    // The dashboard: one page the human can leave open. It polls two JSON
+    // files that other tools write and shows the film, the render progress,
+    // the crew and the contact sheet. A missing or broken file is a quiet
+    // placeholder line, never an error, and the page keeps polling.
+
+    const FPS = 30; // the film is 30 fps: see BRIEF.md and src/scene.js
+    const POLL_MS = 5000;
+
+    const $ = (id) => document.getElementById(id);
+
+    // A number with thousands separators, as the dashboard spec asks for.
+    const fmt = (n) => Number(n).toLocaleString();
+
+    // Model seconds as hours, to two decimals.
+    const hours = (sec) =>
+      (Number(sec) / 3600).toLocaleString(undefined, {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+
+    // Fetch a JSON file with a cache-busting query. null when it is missing,
+    // unreadable or unparseable.
+    async function getJson(url) {
+      try {
+        const res = await fetch(`${url}?t=${Date.now()}`);
+        if (!res.ok) return null;
+        return await res.json();
+      } catch {
+        return null;
+      }
+    }
+
+    // True when a file exists.
+    async function exists(url) {
+      try {
+        const res = await fetch(`${url}?t=${Date.now()}`, { method: 'HEAD' });
+        return res.ok;
+      } catch {
+        return false;
+      }
+    }
+
+    let filmShown = false;
+
+    async function renderFilm(stats) {
+      const el = $('film');
+      const has = await exists('/out/film.mp4');
+      if (!has) {
+        filmShown = false;
+        el.classList.add('quiet');
+        el.textContent = 'No film yet.';
+        return;
+      }
+      el.classList.remove('quiet');
+      if (!filmShown) {
+        // Built once; rebuilding it on every poll would restart the film.
+        el.textContent = '';
+        const video = document.createElement('video');
+        video.controls = true;
+        video.src = '/out/film.mp4';
+        const note = document.createElement('div');
+        note.className = 'note';
+        el.append(video, note);
+        filmShown = true;
+      }
+      const note = el.querySelector('.note');
+      const frames = stats && typeof stats === 'object' ? stats.frames : null;
+      const total = frames ? Number(frames.total) : NaN;
+      note.textContent = Number.isFinite(total)
+        ? `${(total / FPS).toFixed(1)} s · ${fmt(total)} frames`
+        : '';
+    }
+
+    function renderProgress(progress) {
+      const el = $('progress');
+      el.classList.remove('quiet');
+      el.textContent = '';
+      if (!progress || typeof progress !== 'object') {
+        el.classList.add('quiet');
+        el.textContent = 'No render running.';
+        return;
+      }
+      const total = Number(progress.total);
+      const written = Number(progress.written);
+      const bar = document.createElement('div');
+      bar.className = 'bar';
+      const fill = document.createElement('div');
+      const pct = total > 0 ? Math.min(100, Math.max(0, (written / total) * 100)) : 0;
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+
+      const line = document.createElement('div');
+      line.className = 'note';
+      const rate = Number(progress.framesPerSecond);
+      let text = `${fmt(written)} / ${fmt(total)} · ${rate.toFixed(1)} fps`;
+      if (progress.done) {
+        text += ' · Done.';
+      } else {
+        const eta = Number(progress.etaSeconds);
+        if (Number.isFinite(eta)) {
+          const s = Math.max(0, Math.round(eta));
+          text += ` · ${Math.floor(s / 60)}m ${s % 60}s`;
+        }
+      }
+      line.textContent = text;
+      el.append(bar, line);
+    }
+
+    function sumWorkers(workers) {
+      const totals = { runs: 0, steps: 0, tokensIn: 0, tokensOut: 0, modelSeconds: 0 };
+      for (const w of workers) {
+        for (const key of Object.keys(totals)) totals[key] += Number(w[key]) || 0;
+      }
+      return totals;
+    }
+
+    function renderCrew(stats) {
+      const el = $('crew');
+      el.classList.remove('quiet');
+      el.textContent = '';
+      if (!stats || typeof stats !== 'object') {
+        el.classList.add('quiet');
+        el.textContent = 'No crew stats yet.';
+        return;
+      }
+
+      const workers = Array.isArray(stats.workers) ? stats.workers : [];
+      const columns = ['Worker', 'Runs', 'Steps', 'Tokens in', 'Tokens out', 'Model hours'];
+      const table = document.createElement('table');
+      const headRow = table.createTHead().insertRow();
+      for (const name of columns) {
+        const th = document.createElement('th');
+        th.textContent = name;
+        headRow.append(th);
+      }
+      const tbody = table.createTBody();
+      const addRow = (cells) => {
+        const row = tbody.insertRow();
+        for (const text of cells) {
+          const cell = document.createElement('td');
+          cell.textContent = text;
+          row.append(cell);
+        }
+      };
+      for (const w of workers) {
+        addRow([
+          String(w.name ?? ''),
+          fmt(w.runs),
+          fmt(w.steps),
+          fmt(w.tokensIn),
+          fmt(w.tokensOut),
+          hours(w.modelSeconds),
+        ]);
+      }
+      const totals =
+        stats.totals && typeof stats.totals === 'object'
+          ? stats.totals
+          : sumWorkers(workers);
+      addRow([
+        'Total',
+        fmt(totals.runs),
+        fmt(totals.steps),
+        fmt(totals.tokensIn),
+        fmt(totals.tokensOut),
+        hours(totals.modelSeconds),
+      ]);
+      el.append(table);
+
+      const tickets =
+        stats.tickets && typeof stats.tickets === 'object' ? stats.tickets : null;
+      if (tickets) {
+        const line = document.createElement('div');
+        line.className = 'note';
+        line.textContent = `Tickets: ${fmt(tickets.done)} of ${fmt(tickets.total)} done`;
+        el.append(line);
+      }
+
+      if (stats.tests && typeof stats.tests === 'object') {
+        const line = document.createElement('div');
+        line.className = 'note';
+        line.textContent = `Tests: ${fmt(stats.tests.pass)} pass, ${fmt(stats.tests.fail)} fail`;
+        el.append(line);
+      }
+
+      // The boss block has no fixed shape: show whatever keys it has.
+      if (stats.boss && typeof stats.boss === 'object' && !Array.isArray(stats.boss)) {
+        const heading = document.createElement('h3');
+        heading.textContent = 'Boss';
+        el.append(heading);
+        for (const [key, value] of Object.entries(stats.boss)) {
+          if (typeof value === 'string' || typeof value === 'number') {
+            const line = document.createElement('div');
+            line.className = 'boss-line';
+            line.textContent = `${key}: ${typeof value === 'number' ? fmt(value) : value}`;
+            el.append(line);
+          }
+        }
+      }
+    }
+
+    let sheetShown = false;
+
+    async function renderSheet() {
+      const el = $('sheet');
+      const has = await exists('/out/contact-sheet.png');
+      if (!has) {
+        sheetShown = false;
+        el.classList.add('quiet');
+        el.textContent = 'No contact sheet yet.';
+        return;
+      }
+      el.classList.remove('quiet');
+      if (!sheetShown) {
+        el.textContent = '';
+        const img = document.createElement('img');
+        img.src = '/out/contact-sheet.png';
+        img.alt = 'The contact sheet';
+        el.append(img);
+        sheetShown = true;
+      }
+    }
+
+    async function tick() {
+      const [stats, progress] = await Promise.all([
+        getJson('/out/stats.json'),
+        getJson('/out/progress.json'),
+      ]);
+      await renderFilm(stats);
+      renderProgress(progress);
+      renderCrew(stats);
+      await renderSheet();
+    }
+
+    tick();
+    setInterval(tick, POLL_MS);
+  </script>
+</body>
+</html>

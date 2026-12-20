@@ -1,0 +1,4 @@
+Read AGENTS.md and BRIEF.md. The suite is red on a fresh clone: seven tests
+fail because src/scene.js does not exist yet, and tickets/T-001 is already
+written to fix exactly that. Start there, then keep both workers busy until
+the brief is done. Report briefly after each merge.
