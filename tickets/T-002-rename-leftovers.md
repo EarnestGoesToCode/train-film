@@ -13,23 +13,11 @@ Dispatch this after T-001 has merged. It shares no file with T-001.
 ## Files this ticket may touch
 - crew/dispatch.mjs
 - tools/preview.js
-- dashboard.html
 
 ## Spec
-1. **Comments.** Every remaining "boss" in `crew/dispatch.mjs` and
-   `tools/preview.js` becomes "director". Comments only.
-2. **The dashboard title.** `dashboard.html`'s `<title>` still says
-   "Lighthouse dashboard", carried over from the film this engine came
-   from. Make it "Night train dashboard". Change nothing else in the file —
-   its Director block is correct and its test must keep passing.
-3. **`CREW_MINUTES` defaults to 90, not 60.** Sixty minutes repeatedly cut
-   a worker off before it could commit, so every dispatch had to pass 90 by
-   hand. Make 90 the default.
-4. **The model becomes configurable.** `const MODEL = 'ollama/qwen4:35b-a3b'`
-   becomes `const MODEL = process.env.CREW_MODEL || 'ollama/qwen4:35b-a3b'`.
-   The default is unchanged. This is what lets a future run put one worker
-   on a smaller model so two can fit in memory at once.
-
+1. **Comments.** The remaining "boss" in `tools/preview.js` becomes
+   "director". A comment only. `crew/dispatch.mjs` was already done by the
+   director by hand, as was the dashboard title.
 ## Done when
 - `./test.sh` passes with no failures.
 - `grep -rin '\bboss\b' AGENTS.md CLAUDE.md KICKOFF.txt README.md BRIEF.md
@@ -40,7 +28,6 @@ Dispatch this after T-001 has merged. It shares no file with T-001.
   prints 90.
 - `node crew/dispatch.mjs` with no arguments still prints its usage line and
   exits non-zero. Say what it printed.
-- `grep -c 'Night train dashboard' dashboard.html` prints 1.
 
 ## Test
 ```

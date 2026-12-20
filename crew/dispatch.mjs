@@ -104,7 +104,7 @@ for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
   if (e.type === 'error') errors.push(JSON.stringify(e.error ?? e).slice(0, 300));
 }
 
-// The script checks the work itself, so the boss need not spend tokens on it.
+// The script checks the work itself, so the director need not spend tokens on it.
 const tests = spawnSync('./test.sh', { cwd: tree, encoding: 'utf8', env, timeout: 10 * 60000, maxBuffer: 1 << 26 });
 const tout = (tests.stdout || '') + (tests.stderr || '');
 const count = (k) => (tout.match(new RegExp(`^(?:ℹ|#) ${k} (\\d+)`, 'm')) || [])[1] ?? '?';
