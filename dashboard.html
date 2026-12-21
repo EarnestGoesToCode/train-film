@@ -115,7 +115,9 @@
     // the crew and the contact sheet. A missing or broken file is a quiet
     // placeholder line, never an error, and the page keeps polling.
 
-    const FPS = 30; // the film is 30 fps: see BRIEF.md and src/scene.js
+    // The rate is read from the film itself, never copied: see src/film.js.
+    import { FPS } from './src/film.js';
+
     const POLL_MS = 5000;
 
     const $ = (id) => document.getElementById(id);

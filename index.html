@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Lighthouse</title>
+  <title>Night Train</title>
   <style>
     html, body {
       margin: 0;
@@ -16,51 +16,78 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 10px;
-      padding: 12px;
+      gap: 14px;
+      padding: 16px;
       box-sizing: border-box;
     }
     h1 {
       margin: 0;
-      font-size: 20px;
+      font-size: 22px;
       font-weight: 600;
-      letter-spacing: 3px;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      color: #e8edf4;
     }
     /* The 1280x720 canvas scaled down to fit the window, keeping 16:9. */
     canvas {
       display: block;
-      width: min(100%, calc((100vh - 130px) * 16 / 9));
+      width: min(100%, calc((100vh - 150px) * 16 / 9));
       aspect-ratio: 16 / 9;
       height: auto;
       background: #000;
     }
+    /* The transport below the canvas; it wraps on narrow screens. */
     .controls {
       display: flex;
+      flex-wrap: wrap;
       align-items: center;
-      gap: 12px;
+      gap: 8px 14px;
       width: min(100%, 960px);
     }
     button {
       font: inherit;
-      padding: 4px 14px;
+      font-size: 14px;
+      padding: 6px 16px;
+      background: #1a212c;
+      color: #cfd6e0;
+      border: 1px solid #2a3340;
+      border-radius: 4px;
+    }
+    button:hover {
+      background: #232c39;
     }
     input[type="range"] {
-      flex: 1;
+      flex: 1 1 240px;
+      min-width: 160px;
     }
     #info {
+      font-size: 13px;
       font-variant-numeric: tabular-nums;
       white-space: nowrap;
+      color: #9aa4b2;
+    }
+    .links {
+      margin: 0;
+      font-size: 12px;
+      color: #66707f;
+    }
+    .links a {
+      color: #8b95a3;
     }
   </style>
 </head>
 <body>
-  <h1>Lighthouse</h1>
-  <canvas id="film" width="1280" height="720"></canvas>
+  <h1>Night Train</h1>
+  <canvas id="film" width="1280" height="720" aria-label="The film, drawn live in the browser"></canvas>
   <div class="controls">
-    <button id="play" type="button">Pause</button>
-    <input id="scrub" type="range" min="0" max="899" step="1" value="0">
+    <button id="play" type="button" aria-label="Play or pause the film">Pause</button>
+    <input id="scrub" type="range" min="0" step="1" value="0" aria-label="Seek through the film">
     <span id="info"></span>
   </div>
+  <p class="links">
+    <a href="out/film.mp4">rendered film</a> ·
+    <a href="dashboard.html">dashboard</a>
+  </p>
   <script type="module" src="./src/player.js"></script>
 </body>
 </html>
