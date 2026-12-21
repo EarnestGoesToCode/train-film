@@ -1,4 +1,4 @@
-Status: open
+Status: in progress (qwen-2)
 
 # T-002: Finish the rename, and two dispatcher defaults
 
@@ -18,6 +18,10 @@ Dispatch this after T-001 has merged. It shares no file with T-001.
 1. **Comments.** The remaining "boss" in `tools/preview.js` becomes
    "director". A comment only. `crew/dispatch.mjs` was already done by the
    director by hand, as was the dashboard title.
+2. Change the CREW_MINUTES fallback from 60 to 90 in crew/dispatch.mjs.
+   Keep the environment override. There is no other default to change.
+   NEW-FILM.md is absent in this checkout. Omit it from grep and expect
+   exit 1 with no matches. Do not create it.
 ## Done when
 - `./test.sh` passes with no failures.
 - `grep -rin '\bboss\b' AGENTS.md CLAUDE.md KICKOFF.txt README.md BRIEF.md
