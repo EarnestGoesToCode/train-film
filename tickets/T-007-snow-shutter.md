@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-007: Layered falling snow and a two-sample shutter
 
