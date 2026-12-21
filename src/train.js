@@ -34,7 +34,8 @@ const BAY_Y = 34.4; // centre height of the bays and the opening
 
 // Sutherland-Hodgman clip of a convex face against the half-plane x >= 0.
 // Returns the clipped points, or null when the face is entirely at x < 0.
-function clipX0(pts) {
+// Exported so cabin.js clips the compartment against the same portal plane.
+export function clipX0(pts) {
   const out = [];
   const n = pts.length;
   for (let i = 0; i < n; i++) {
@@ -63,11 +64,12 @@ function bays(cx, z, facing, skip) {
     const x1 = cx + lx + BAY_W / 2;
     const y0 = BAY_Y - BAY_H / 2;
     const y1 = BAY_Y + BAY_H / 2;
-    // Wound so the normal points along `facing` (the outward direction).
+    // Wound so the normal points along `facing` (the outward direction):
+    // the -Z wall's bays face -Z, the +Z wall's bays face +Z.
     const pts =
       facing < 0
-        ? [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]]
-        : [[x1, y0, z], [x0, y0, z], [x0, y1, z], [x1, y1, z]];
+        ? [[x1, y0, z], [x0, y0, z], [x0, y1, z], [x1, y1, z]]
+        : [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
     faces.push({ pts, colour: AMBER, emissive: true });
   }
   return faces;
@@ -122,11 +124,11 @@ function coachFaces(cx, isFirst) {
     const oy0 = BAY_Y - BAY_H / 2;
     const oy1 = BAY_Y + BAY_H / 2;
     const z = -HALF_W;
-    // Wall strips wound to face -Z (outward).
-    faces.push({ pts: [[x0, FLOOR, z], [ox0, FLOOR, z], [ox0, CEIL, z], [x0, CEIL, z]], colour: BODY });
-    faces.push({ pts: [[ox1, FLOOR, z], [x1, FLOOR, z], [x1, CEIL, z], [ox1, CEIL, z]], colour: BODY });
-    faces.push({ pts: [[ox0, FLOOR, z], [ox1, FLOOR, z], [ox1, oy0, z], [ox0, oy0, z]], colour: BODY });
-    faces.push({ pts: [[ox0, oy1, z], [ox1, oy1, z], [ox1, CEIL, z], [ox0, CEIL, z]], colour: BODY });
+    // Wall strips wound to face -Z (outward), so the portal side sees them.
+    faces.push({ pts: [[x0, CEIL, z], [ox0, CEIL, z], [ox0, FLOOR, z], [x0, FLOOR, z]], colour: BODY });
+    faces.push({ pts: [[ox1, CEIL, z], [x1, CEIL, z], [x1, FLOOR, z], [ox1, FLOOR, z]], colour: BODY });
+    faces.push({ pts: [[ox0, oy0, z], [ox1, oy0, z], [ox1, FLOOR, z], [ox0, FLOOR, z]], colour: BODY });
+    faces.push({ pts: [[ox0, CEIL, z], [ox1, CEIL, z], [ox1, oy1, z], [ox0, oy1, z]], colour: BODY });
     // The other eight bays on the -Z wall.
     faces.push(...bays(cx, z, -1, 0));
   } else {
@@ -140,9 +142,9 @@ function coachFaces(cx, isFirst) {
   faces.push(...box([x0, CEIL, -1.35], [x1, CEIL + 0.5, 1.35], ROOF));
   // Dark sill along the bottom.
   faces.push(...box([x0, 32.4, -HALF_W], [x1, FLOOR, HALF_W], SILL));
-  // Slim stripe along the -Z side.
+  // Slim stripe along the -Z side, wound to face -Z (outward).
   faces.push({
-    pts: [[x0, 33.35, -HALF_W - 0.01], [x1, 33.35, -HALF_W - 0.01], [x1, 33.55, -HALF_W - 0.01], [x0, 33.55, -HALF_W - 0.01]],
+    pts: [[x0, 33.55, -HALF_W - 0.01], [x1, 33.55, -HALF_W - 0.01], [x1, 33.35, -HALF_W - 0.01], [x0, 33.35, -HALF_W - 0.01]],
     colour: STRIPE,
   });
   // Wheel bogies.

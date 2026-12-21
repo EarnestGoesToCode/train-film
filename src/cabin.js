@@ -6,11 +6,18 @@
 
 import { box } from './mesh.js';
 import { coachX } from './timeline.js';
+import { clipX0 } from './train.js';
+import { smoothstep } from './mathutil.js';
 
 const FLOOR = 33;
 const CEIL = 35.85;
 const HALF_W = 1.6;
 const COACH_LEN = 20;
+// The entry opening, identical to the one train.js cuts in the -Z wall, so the
+// lens passes through a real hole: centred at local x = 0, BAY_Y high.
+const BAY_W = 1.48;
+const BAY_H = 1.28;
+const BAY_Y = 34.4;
 
 // Warm, contrasting materials; dressing is a later ticket. `warm` faces are
 // lit warmly by the scene's shade wrapper, `emissive` faces glow.
@@ -59,6 +66,53 @@ function wall(cx, z, dir, colour) {
   return faces;
 }
 
+// The -Z wall's inner face as four strips around the entry opening (local
+// x = 0), wound to face +Z (into the cabin) so the opening stays a real hole.
+function wallOpening(cx, z, colour) {
+  const x0 = cx - COACH_LEN / 2;
+  const x1 = cx + COACH_LEN / 2;
+  const ox0 = cx - BAY_W / 2;
+  const ox1 = cx + BAY_W / 2;
+  const oy0 = BAY_Y - BAY_H / 2;
+  const oy1 = BAY_Y + BAY_H / 2;
+  const q = (pts) => ({ pts, colour, warm: true });
+  return [
+    q([[x0, FLOOR, z], [ox0, FLOOR, z], [ox0, CEIL, z], [x0, CEIL, z]]),
+    q([[ox1, FLOOR, z], [x1, FLOOR, z], [x1, CEIL, z], [ox1, CEIL, z]]),
+    q([[ox0, FLOOR, z], [ox1, FLOOR, z], [ox1, oy0, z], [ox0, oy0, z]]),
+    q([[ox0, oy1, z], [ox1, oy1, z], [ox1, CEIL, z], [ox0, CEIL, z]]),
+  ];
+}
+
+// Night glass on a wall at `z`: nine panes facing `dir` (into the cabin), each
+// `skip` may hide one pane (the entry opening). The colour is passed in so the
+// panes can darken to black as the coach reaches the next tunnel.
+function nightPanes(cx, z, dir, colour, skip) {
+  const faces = [];
+  for (let k = -4; k <= 4; k++) {
+    const lx = k * 2;
+    if (lx === skip) continue;
+    const x0 = cx + lx - 0.62;
+    const x1 = cx + lx + 0.62;
+    const pts = dir < 0
+      ? [[x1, 33.9, z], [x0, 33.9, z], [x0, 34.9, z], [x1, 34.9, z]]
+      : [[x0, 33.9, z], [x1, 33.9, z], [x1, 34.9, z], [x0, 34.9, z]];
+    faces.push({ pts, colour, night: true });
+  }
+  return faces;
+}
+
+// The two end walls, each facing into the cabin, closing the compartment. The
+// +X end carries the door (built separately); the wall behind it is solid.
+function endWalls(cx, colour) {
+  const x0 = cx - COACH_LEN / 2;
+  const x1 = cx + COACH_LEN / 2;
+  return [
+    { pts: [[x0, FLOOR, -HALF_W], [x0, CEIL, -HALF_W], [x0, CEIL, HALF_W], [x0, FLOOR, HALF_W]], colour, warm: true },
+    { pts: [[x1, FLOOR, HALF_W], [x1, CEIL, HALF_W], [x1, CEIL, -HALF_W], [x1, FLOOR, -HALF_W]], colour, warm: true },
+  ];
+}
+
 // One seat: a cushion and a back, either side of the aisle, the back square
 // to X so the seat faces along X. `side` is -1 (the -Z side) or +1.
 function seat(cx, lx, side, colour) {
@@ -72,7 +126,8 @@ function seat(cx, lx, side, colour) {
   return faces;
 }
 
-// The compartment faces at time t.
+// The compartment faces at time t. The whole set is clipped at the portal
+// plane x = 0, so the cabin is drawn only once the coach has emerged.
 export function cabinFaces(t) {
   const cx = coachX(t);
   const faces = [];
@@ -91,8 +146,9 @@ export function cabinFaces(t) {
     });
   }
 
-  // Side walls (inner faces). The -Z wall keeps the entry bay clear.
-  faces.push(...wall(cx, -HALF_W, -1, WALL_C));
+  // Side walls (inner faces). The -Z wall is built as strips around the entry
+  // opening so the lens passes through a real hole; the +Z wall is solid.
+  faces.push(...wallOpening(cx, -HALF_W, WALL_C));
   faces.push(...wall(cx, HALF_W, 1, WALL_C));
 
   // Paired rows of empty seats either side of the clear aisle, facing along
@@ -104,21 +160,26 @@ export function cabinFaces(t) {
     faces.push(...seat(cx, lx, 1, col));
   }
 
-  // The far glass: night showing through the +Z wall's windows, darkened to
-  // black by the scene once the coach reaches the next tunnel.
-  for (let k = -4; k <= 4; k++) {
-    const lx = k * 2;
-    const x0 = cx + lx - 0.62;
-    const x1 = cx + lx + 0.62;
-    faces.push({
-      pts: [[x1, 33.9, HALF_W - 0.02], [x0, 33.9, HALF_W - 0.02], [x0, 34.9, HALF_W - 0.02], [x1, 34.9, HALF_W - 0.02]],
-      colour: NIGHT_C,
-      night: true,
-    });
-  }
+  // The night glass on both walls: night showing through until 28 s, then
+  // darkening to black within 0.7 s as the coach reaches the next tunnel. The
+  // -Z wall skips the entry bay (local x = 0), which stays a clear hole.
+  const dark = smoothstep(28, 28.7, t);
+  const nightCol = [NIGHT_C[0] * (1 - dark), NIGHT_C[1] * (1 - dark), NIGHT_C[2] * (1 - dark)];
+  faces.push(...nightPanes(cx, HALF_W - 0.02, -1, nightCol, null));
+  faces.push(...nightPanes(cx, -HALF_W + 0.02, 1, nightCol, 0));
 
-  // End door at local x = 9.9, on the +X end wall.
+  // Close the ends: a solid wall at each end, the door standing on the +X one.
+  faces.push(...endWalls(cx, WALL_C));
+
+  // The end door at local x = 9.9, on the +X end wall.
   faces.push(...box([cx + 9.6, FLOOR, -0.55], [cx + 9.9, CEIL, 0.55], DOOR_C));
 
-  return faces;
+  // Clip against the portal plane so nothing is drawn before the coach clears
+  // x = 0.
+  const out = [];
+  for (const f of faces) {
+    const pts = clipX0(f.pts);
+    if (pts) out.push({ ...f, pts });
+  }
+  return out;
 }
