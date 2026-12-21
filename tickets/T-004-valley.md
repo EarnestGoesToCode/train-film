@@ -28,3 +28,6 @@ node render.js --frame 0
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+At frames 0 and 320 the cliff is a freestanding sheet ending at z=-55. Close that edge with a -Z facing return extending 350 m in -X and a snowy sloped summit. Break 3 straight shelves into 5-12 m ledges with varying thickness. Replace separate triangle peaks and flat half-height caps with continuous ridgelines across x=-900..850 sampled every ~12 m, each summit joined to neighbours, 3 noise frequencies for elevation, angular light/dark snow facets descending irregular distances down the slopes. Aim for readable snow values [100,130,170] on lit faces. Trees now go edge-on and some float: use crossed triangles facing -Z and +X, half-width ~0.2*height, 3 overlapping tiers, rooted on a continuous far snowbank at z=50..120. Ice reflection is a broad blurry puddle: narrow by 50% and modulate with finer elongated ripples in world z. Preserve moon. Fix models:false to omit geometry (including terrain), compare default vs disabled in test. Commit once tests pass.
