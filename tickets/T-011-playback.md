@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-011: Full-duration live player, dashboard timing and reliable test runs
 
