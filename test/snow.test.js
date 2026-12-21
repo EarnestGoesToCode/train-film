@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { renderLayers, WIDTH, HEIGHT } from '../src/scene.js';
 import { createBuffer } from '../src/buffer.js';
 import { cameraAt, timeAt } from '../src/timeline.js';
-import { debugFlakeStats } from '../src/snow.js';
+import { debugFlakeStats, debugNearStats, debugNearStreak } from '../src/snow.js';
 
 function render(frame, snow) {
   const buf = createBuffer(WIDTH, HEIGHT);
@@ -116,4 +116,51 @@ test('flake size, opacity and distance are bound to depth', () => {
   assert.ok(s.maxSize <= 10, `a flake was larger than ${s.maxSize} px`);
   // Opacity is bounded: flakes are translucent cold points, never opaque.
   assert.ok(s.maxOpacity <= 0.5, `a flake was opaque (${s.maxOpacity})`);
+});
+
+test('the near field is dense at the opening and alongside', () => {
+  // The director reviews frames 90 (t = 1.5 s) and 900 (t = 15 s). The dense
+  // near field must hold 40-90 visible flakes in the 2..16 m band at both,
+  // including 3-10 of them within 6 m — the first metres of air can no longer
+  // be empty the way the wide box alone left them.
+  const camA = cameraAt(90, WIDTH, HEIGHT);
+  const a = debugNearStats(camA, timeAt(90));
+  assert.ok(a.band >= 40 && a.band <= 90, `opening: ${a.band} flakes at 2..16 m`);
+  assert.ok(
+    a.within6 >= 3 && a.within6 <= 10,
+    `opening: ${a.within6} flakes within 6 m`,
+  );
+  const camB = cameraAt(900, WIDTH, HEIGHT);
+  const b = debugNearStats(camB, timeAt(900));
+  assert.ok(b.band >= 40 && b.band <= 90, `alongside: ${b.band} flakes at 2..16 m`);
+  assert.ok(
+    b.within6 >= 3 && b.within6 <= 10,
+    `alongside: ${b.within6} flakes within 6 m`,
+  );
+});
+
+test('near streaks are driven by the camera motion (parallax)', () => {
+  // Each streak is sampled with the camera of the next instant, so its
+  // direction follows the drone's own motion: at frame 900 the drone flies
+  // along +x and the world-locked flakes streak backwards (-x); at frame 90 it
+  // flies along -x and they streak +x. A field that ignored the camera — or
+  // reused the same camera for both samples — could not produce this flip.
+  const camB = cameraAt(900, WIDTH, HEIGHT);
+  const camBNext = cameraAt(901, WIDTH, HEIGHT);
+  assert.ok(camBNext.pos[0] > camB.pos[0], 'camera is not moving +x at 900');
+  const sB = debugNearStreak(camB, timeAt(900));
+  assert.ok(sB.n >= 3, `only ${sB.n} near streaks at 900`);
+  assert.ok(
+    sB.dx < 0,
+    `streak x ${sB.dx.toFixed(1)} is not against the +x camera motion`,
+  );
+  const camA = cameraAt(90, WIDTH, HEIGHT);
+  const camANext = cameraAt(91, WIDTH, HEIGHT);
+  assert.ok(camANext.pos[0] < camA.pos[0], 'camera is not moving -x at 90');
+  const sA = debugNearStreak(camA, timeAt(90));
+  assert.ok(sA.n >= 3, `only ${sA.n} near streaks at 90`);
+  assert.ok(
+    sA.dx > 0,
+    `streak x ${sA.dx.toFixed(1)} is not against the -x camera motion`,
+  );
 });
