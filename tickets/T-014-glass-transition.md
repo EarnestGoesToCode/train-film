@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-014: Match the selected bay and remove the last glass pop
 
