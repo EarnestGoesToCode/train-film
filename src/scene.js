@@ -126,8 +126,9 @@ export function renderLayers(buf, frame, opts = {}) {
   // 3. The valley: the frozen river (a per-pixel ice pass), then the static
   //    terrain, drawn after the sky and before every train/cabin face as its
   //    own pass — never intermixed with the cabin's sort biases. Skipped when
-  //    the lens is inside the carriage, where the landscape is hidden.
-  if (!inside || !models) {
+  //    the lens is inside the carriage, where the landscape is hidden, and when
+  //    models are off, so models:false omits all geometry including terrain.
+  if (models && !inside) {
     drawIce(buf, cam);
     drawFaces(buf, cam, valleyFaces(), valleyShade());
   }

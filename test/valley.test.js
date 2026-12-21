@@ -86,27 +86,30 @@ test('the visible moon is a bright disc, upper right, at the opening', () => {
 
 // --- the valley passes ---
 
-test('ice and terrain are drawn even with models: false', () => {
-  const buf = createBuffer(WIDTH, HEIGHT);
-  renderLayers(buf, 0, { models: false });
-  const d = buf.data;
-  const gp = (x, y) => {
-    const i = (y * WIDTH + x) * 4;
-    return [d[i], d[i + 1], d[i + 2]];
-  };
-  // The lower centre is frozen river ice: a cold blue well above the base.
-  const ice = gp(640, 600);
-  assert.ok(ice[2] > ice[0], `lower centre is not cold blue: ${ice}`);
-  assert.ok(ice[2] > 40, `lower centre is too dark to be ice: ${ice}`);
-  // There is terrain above the horizon line (peaks / cliff), not just sky.
-  let terrain = 0;
-  for (let y = 140; y < 250; y += 5) {
-    for (let x = 500; x < 1200; x += 17) {
-      const c = gp(x, y);
-      if (c[2] > 30) terrain++;
+test('models:false omits the valley: default and disabled differ', () => {
+  const on = createBuffer(WIDTH, HEIGHT);
+  const off = createBuffer(WIDTH, HEIGHT);
+  renderFrame(on, 0); // default: sky + ice + terrain + models
+  renderLayers(off, 0, { models: false }); // sky only, no geometry
+  let differs = false;
+  for (let i = 0; i < on.data.length; i++) {
+    if (on.data[i] !== off.data[i]) {
+      differs = true;
+      break;
     }
   }
-  assert.ok(terrain > 50, 'no terrain pixels above the horizon with models:false');
+  assert.ok(differs, 'models:false made no difference to the frame');
+  const gp = (buf, x, y) => {
+    const i = (y * WIDTH + x) * 4;
+    return [buf.data[i], buf.data[i + 1], buf.data[i + 2]];
+  };
+  // The lower centre is frozen river ice with models on: a cold blue well above
+  // the base. With models off it is the bare night base, not ice.
+  const iceOn = gp(on, 640, 600);
+  const iceOff = gp(off, 640, 600);
+  assert.ok(iceOn[2] > iceOn[0], `default lower centre is not cold blue: ${iceOn}`);
+  assert.ok(iceOn[2] > 40, `default lower centre is too dark to be ice: ${iceOn}`);
+  assert.ok(iceOff[2] <= 30, `models:false still drew ice at lower centre: ${iceOff}`);
 });
 
 test('three neighbouring opening frames change slowly but are not identical', () => {
