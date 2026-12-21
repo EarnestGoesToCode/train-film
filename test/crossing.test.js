@@ -83,6 +83,25 @@ test('adjacent camera forward vectors stay aligned across the whole film', () =>
   }
 });
 
+test('at 28.5 s both ceiling strips glow in the top halves', () => {
+  const b = createBuffer(320, 180);
+  renderFrame(b, 28.5 * FPS);
+  const w = b.width;
+  const h = b.height;
+  let left = 0;
+  let right = 0;
+  for (let y = 0; y < h / 2; y++) {
+    for (let x = 0; x < w; x++) {
+      const i = (y * w + x) * 4;
+      if (b.data[i] <= 170 || b.data[i + 1] <= 130) continue;
+      if (x < w / 2) left++;
+      else right++;
+    }
+  }
+  assert.ok(left > 0, 'no strip light in the top-left half');
+  assert.ok(right > 0, 'no strip light in the top-right half');
+});
+
 test('three frames around the entry show a lit cabin that changes smoothly', () => {
   const frames = [1529, 1530, 1531];
   const bufs = [];

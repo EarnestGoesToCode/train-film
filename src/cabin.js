@@ -33,6 +33,23 @@ const NIGHT_C = [26, 34, 54]; // the night showing through the far glass
 // The aisle runs along X down the middle; seats sit either side of it.
 const AISLE = 0.62; // half-width of the clear aisle
 
+// Painter layers, drawn in this order when the lens is inside: the room
+// envelope (walls, ceiling, floor, end caps), then the night panes, then the
+// strip lights, then the seats and the door. Every face carries its layer so
+// the order is explicit and not left to the depth sort, which cannot order
+// long coplanar runs or panes that sit in front of the furniture.
+const LAYER = { ENVELOPE: 1, PANES: 2, STRIPS: 3, FURNITURE: 4 };
+// Metres of sortBias per layer while inside. Outside, every cabin face is
+// pushed far behind the train shell so the exterior stays in front.
+const BIAS = { 1: 10, 2: 20, 3: 26, 4: 32 };
+const OUTSIDE_BIAS = -1000;
+
+// Stamps a layer onto a group of faces.
+function tagged(faces, layer) {
+  for (const f of faces) f.layer = layer;
+  return faces;
+}
+
 // Split a long floor/ceiling/wall run into segments so the painter's order is
 // stable: each segment is a separate face. `y` is the height, `z0`/`z1` the
 // depth, `up` the facing (+1 for the floor, -1 for the ceiling).
@@ -127,14 +144,16 @@ function seat(cx, lx, side, colour) {
 }
 
 // The compartment faces at time t. The whole set is clipped at the portal
-// plane x = 0, so the cabin is drawn only once the coach has emerged.
-export function cabinFaces(t) {
+// plane x = 0, so the cabin is drawn only once the coach has emerged. `inside`
+// says the lens is in the compartment: the layers are then drawn in order,
+// otherwise every face goes behind the train shell.
+export function cabinFaces(t, inside = false) {
   const cx = coachX(t);
   const faces = [];
 
   // Continuous floor and warm ceiling, split for painter order.
-  faces.push(...slab(cx, FLOOR, -HALF_W, HALF_W, 1, FLOOR_C, { warm: true }));
-  faces.push(...slab(cx, CEIL, -HALF_W, HALF_W, -1, CEIL_C, { warm: true }));
+  faces.push(...tagged(slab(cx, FLOOR, -HALF_W, HALF_W, 1, FLOOR_C, { warm: true }), LAYER.ENVELOPE));
+  faces.push(...tagged(slab(cx, CEIL, -HALF_W, HALF_W, -1, CEIL_C, { warm: true }), LAYER.ENVELOPE));
 
   // Warm strip lights down the ceiling, either side of the aisle.
   for (const s of [-1, 1]) {
@@ -143,21 +162,22 @@ export function cabinFaces(t) {
       pts: [[cx - 9, CEIL - 0.06, z - 0.09], [cx + 9, CEIL - 0.06, z - 0.09], [cx + 9, CEIL - 0.06, z + 0.09], [cx - 9, CEIL - 0.06, z + 0.09]],
       colour: STRIP_C,
       emissive: true,
+      layer: LAYER.STRIPS,
     });
   }
 
   // Side walls (inner faces). The -Z wall is built as strips around the entry
   // opening so the lens passes through a real hole; the +Z wall is solid.
-  faces.push(...wallOpening(cx, -HALF_W, WALL_C));
-  faces.push(...wall(cx, HALF_W, 1, WALL_C));
+  faces.push(...tagged(wallOpening(cx, -HALF_W, WALL_C), LAYER.ENVELOPE));
+  faces.push(...tagged(wall(cx, HALF_W, 1, WALL_C), LAYER.ENVELOPE));
 
   // Paired rows of empty seats either side of the clear aisle, facing along
   // X. The entry bay (local x = 0) stays clear: the rows start 2.5 m out.
   const rows = [-7.5, -5, -2.5, 2.5, 5, 7.5];
   for (const lx of rows) {
     const col = lx < 0 ? SEAT_C : SEAT_C2;
-    faces.push(...seat(cx, lx, -1, col));
-    faces.push(...seat(cx, lx, 1, col));
+    faces.push(...tagged(seat(cx, lx, -1, col), LAYER.FURNITURE));
+    faces.push(...tagged(seat(cx, lx, 1, col), LAYER.FURNITURE));
   }
 
   // The night glass on both walls: night showing through until 28 s, then
@@ -165,21 +185,21 @@ export function cabinFaces(t) {
   // -Z wall skips the entry bay (local x = 0), which stays a clear hole.
   const dark = smoothstep(28, 28.7, t);
   const nightCol = [NIGHT_C[0] * (1 - dark), NIGHT_C[1] * (1 - dark), NIGHT_C[2] * (1 - dark)];
-  faces.push(...nightPanes(cx, HALF_W - 0.02, -1, nightCol, null));
-  faces.push(...nightPanes(cx, -HALF_W + 0.02, 1, nightCol, 0));
+  faces.push(...tagged(nightPanes(cx, HALF_W - 0.02, -1, nightCol, null), LAYER.PANES));
+  faces.push(...tagged(nightPanes(cx, -HALF_W + 0.02, 1, nightCol, 0), LAYER.PANES));
 
   // Close the ends: a solid wall at each end, the door standing on the +X one.
-  faces.push(...endWalls(cx, WALL_C));
+  faces.push(...tagged(endWalls(cx, WALL_C), LAYER.ENVELOPE));
 
   // The end door at local x = 9.9, on the +X end wall.
-  faces.push(...box([cx + 9.6, FLOOR, -0.55], [cx + 9.9, CEIL, 0.55], DOOR_C));
+  faces.push(...tagged(box([cx + 9.6, FLOOR, -0.55], [cx + 9.9, CEIL, 0.55], DOOR_C), LAYER.FURNITURE));
 
   // Clip against the portal plane so nothing is drawn before the coach clears
-  // x = 0.
+  // x = 0, and give every face its painter bias.
   const out = [];
   for (const f of faces) {
     const pts = clipX0(f.pts);
-    if (pts) out.push({ ...f, pts });
+    if (pts) out.push({ ...f, pts, sortBias: inside ? BIAS[f.layer] : OUTSIDE_BIAS });
   }
   return out;
 }

@@ -126,7 +126,14 @@ export function renderLayers(buf, frame, opts = {}) {
     clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
     const t = timeAt(frame);
-    const faces = trainFaces(t).concat(cabinFaces(t));
+    // The lens is in the compartment once it has passed the opening plane:
+    // the cabin layers are then drawn in order, in front of the shell.
+    const cx = coachX(t);
+    const inside =
+      cam.pos[2] > -1.6 &&
+      cam.pos[0] >= cx - 10.2 && cam.pos[0] <= cx + 10.2 &&
+      cam.pos[1] >= 32.9 && cam.pos[1] <= 35.9;
+    const faces = trainFaces(t).concat(cabinFaces(t, inside));
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
     compositeLayer(buf, layer, 2);

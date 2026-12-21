@@ -86,21 +86,39 @@ function engineFaces(nx) {
   const faces = [];
   // Main body.
   faces.push(...box([nx - COACH_LEN, FLOOR, -HALF_W], [nx, 35.2, HALF_W], BODY));
-  // Raised cab at the front, rounded over the top.
-  faces.push(...box([nx - 8, 35.2, -1.4], [nx - 0.4, 36.1, 1.4], BODY));
+  // Raised cab at the front; the windscreen rakes back 0.4 m from the sill
+  // line to the roof line, so the cab front is a slope, not a wall.
+  faces.push(...box([nx - 8, 35.2, -1.4], [nx - 0.8, 36.1, 1.4], BODY));
   // A bevelled, snow-dust roof over the cab.
   faces.push(...box([nx - 8, 36.1, -1.1], [nx - 0.4, 36.4, 1.1], ROOF));
-  // Paired cab panes on the front of the cab, just proud of the body.
+  // The raked windscreen backing, then the paired panes a touch proud of it.
+  // Both are wound so their normal points +X, the way the engine runs.
+  const xb = nx - 0.4;
+  const xt = nx - 0.8;
+  const yb = 35.2;
+  const yt = 36.1;
+  const inv = 0.02 / Math.hypot(0.4, yt - yb); // pane offset along the slope
+  const ox = (yt - yb) * inv;
+  const oy = 0.4 * inv;
+  faces.push({
+    pts: [[xb, yb, 1.4], [xb, yb, -1.4], [xt, yt, -1.4], [xt, yt, 1.4]],
+    colour: BODY,
+  });
   for (const s of [-0.62, 0.62]) {
     faces.push({
-      pts: [[nx - 0.38, 35.35, s - 0.4], [nx - 0.38, 35.35, s + 0.4], [nx - 0.38, 35.95, s + 0.4], [nx - 0.38, 35.95, s - 0.4]],
+      pts: [
+        [xb + ox, yb + oy, s + 0.4],
+        [xb + ox, yb + oy, s - 0.4],
+        [xt + ox, yt + oy, s - 0.4],
+        [xt + ox, yt + oy, s + 0.4],
+      ],
       colour: PANE,
       emissive: true,
     });
   }
-  // The bright lamp, low on the nose.
+  // The bright lamp, low on the nose, facing +X.
   faces.push({
-    pts: [[nx + 0.02, 33.6, -0.3], [nx + 0.02, 33.6, 0.3], [nx + 0.02, 34.2, 0.3], [nx + 0.02, 34.2, -0.3]],
+    pts: [[nx + 0.02, 33.6, 0.3], [nx + 0.02, 33.6, -0.3], [nx + 0.02, 34.2, -0.3], [nx + 0.02, 34.2, 0.3]],
     colour: LAMP,
     emissive: true,
   });
