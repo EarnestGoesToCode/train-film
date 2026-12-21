@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-017: Make the finished film playable in the dashboard
 
