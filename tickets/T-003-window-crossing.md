@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-003: One drone move through a moving train window
 
