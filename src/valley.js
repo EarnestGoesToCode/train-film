@@ -23,24 +23,30 @@ const ICE_PALE = [100, 128, 166];
 const ICE_HAZE = [21, 31, 54];
 const ICE_HAZE_DENSITY = 0.0034;
 const SILVER = [172, 194, 228];
-const SNOW = [206, 219, 237];
-const SNOW_CAP = [234, 243, 252]; // luminous peak caps
+const SNOW = [176, 196, 222]; // summit lips, toned so they never clip
+const SNOW_CAP = [210, 226, 244]; // luminous peak caps (kept below the cap)
 const ROCK = [100, 118, 142];
 const PEAK_ROCK = [64, 78, 100]; // darker body so the caps read as light
-// Ridge facets: lit snow reads near [100,130,170] after shade+haze; the dark
-// facets are cold slate so the light/dark facets read angularly. Each facet's
-// base is scaled a little by its hash so the snow/rock facets catch the light
-// at slightly different angles instead of reading as a flat checkerboard.
-const RIDGE_SNOW = [236, 245, 253];
-const RIDGE_DARK = [58, 72, 96];
+// Ridge facets: lit snow reads a cold blue after shade+haze; the dark facets
+// are cold slate so the light/dark facets read angularly. Each layer is tinted
+// so the receding ridges read as clearly separated dark / mid / pale bands.
+const RIDGE_SNOW = [206, 220, 238];
+const RIDGE_DARK = [44, 56, 78];
+const RIDGE_PALE = [150, 170, 200]; // what the farthest layer fades towards
 // Scaled by ~0.65 from [150,172,202]: the up-facing bank stays cold without
 // the cyan glare.
 const BANK_SNOW = [98, 112, 131];
 const RETURN_ROCK = [46, 58, 78]; // shadowed slate for the closing return
-function scaled(c, k) {
-  return [c[0] * k, c[1] * k, c[2] * k];
-}
+// Outcrop materials: a thin blue snow crust on top, dark tapered rock under.
+export const LEDGE_SNOW = [168, 190, 214]; // the crust, aimed to read ~[112,146,185]
+export const LEDGE_ROCK = [42, 52, 70]; // the tapered underside and front rim
+const CREVICE = [14, 20, 32]; // vertical cracks cut into the dark cliff
+const SEAM = [118, 138, 166]; // fine irregular snow seams in the cliff
 const CONIFER = [16, 26, 30];
+// Talus skirt materials: a lighter slate than the return wall, with thin snow
+// streaks running down the slope.
+const TALUS_SLAB = [88, 104, 128];
+const TALUS_STREAK = [158, 178, 206];
 
 // The visible moon's horizontal azimuth, for the ice reflection. The reflection
 // lies beneath the visible moon, so it follows this direction, not MOON_DIR.
@@ -157,24 +163,41 @@ export function drawIce(buf, cam) {
 
 // --- the terrain shade ---
 // A directional moon shade tuned so deep shade sits near [9,16,30] and snowy
-// ridges near [155,186,219], with distance hazing to blue. Built once. The
-// sun is a little stronger than before so the receding ridges' lit snow facets
-// stay readable instead of sinking into the haze.
+// ridges stay a readable cold blue, with distance hazing to blue. Built once.
+// A highlight cap compresses any channel above a knee so no snow or shelf ever
+// clips to flat white or cyan; lit ledges aim for [112,146,185].
 const VALLEY_ENV = Object.freeze({
   sunDir: MOON_DIR,
   sunColour: [196, 220, 246],
-  sunStrength: 2.0,
+  sunStrength: 1.0,
   skyTop: [34, 44, 72],
   seaBounce: [10, 14, 24],
   haze: [24, 36, 62],
-  hazeDensity: 0.0009,
+  hazeDensity: 0.0013,
   lights: {},
   points: [],
 });
 
+// The highlight knee and the compression above it. Nothing on the terrain is
+// allowed to reach 255: above the knee a channel is squeezed hard towards the
+// cap, so clipped white / cyan patches cannot appear.
+const HIGHLIGHT_KNEE = 205;
+const HIGHLIGHT_SLACK = 0.14;
+
+function capChannel(v) {
+  if (v <= HIGHLIGHT_KNEE) return v;
+  return HIGHLIGHT_KNEE + (v - HIGHLIGHT_KNEE) * HIGHLIGHT_SLACK;
+}
+
 let cachedShade = null;
 export function valleyShade() {
-  if (!cachedShade) cachedShade = makeShade(VALLEY_ENV);
+  if (!cachedShade) {
+    const base = makeShade(VALLEY_ENV);
+    cachedShade = (face, normal, centre, depth) => {
+      const c = base(face, normal, centre, depth);
+      return [capChannel(c[0]), capChannel(c[1]), capChannel(c[2])];
+    };
+  }
   return cachedShade;
 }
 
@@ -196,7 +219,7 @@ function cliffSummit(z) {
 // The cliff face x at (z, y): flat at x=0 across the portal (|z| < 7) so the
 // tunnel portal has a flat face, receding towards -X away from it and as the
 // face rises, with a second frequency so the buttress is faceted, not a slab.
-function cliffFaceX(z, y) {
+export function cliffFaceX(z, y) {
   const away = smoothstep(7, 16, Math.abs(z));
   const facet = 0.35 + 0.65 * vnoise(z * 0.09, 3.3);
   return -16 * away * facet * clamp(y / cliffSummit(z), 0, 1);
@@ -205,7 +228,7 @@ function cliffFaceX(z, y) {
 // The left cliff: a craggy dark-slate buttress at x<=0 facing +X, with layered
 // ledges and irregular bright snow lips. Built as a triangulated (z, height)
 // surface so it is solid with no gaps, plus snow lips on the summit and on a
-// few ledges.
+// few ledges, plus vertical crevices and fine snow seams in the dark face.
 function cliffFaces() {
   const faces = [];
   const z0 = -55;
@@ -242,12 +265,50 @@ function cliffFaces() {
       colour: SNOW,
     });
   }
+  addCliffDetail(faces);
   return faces;
+}
+
+// Vertical crevices and fine irregular snow seams in the dark cliff face. Each
+// is a thin quad a touch proud of the wall (and sorted in front of it) so it
+// reads as a crack or a seam rather than z-fighting with the face.
+function addCliffDetail(faces) {
+  let guard = 0;
+  for (let z = -42; z < 224 && guard < 40; z += 8, guard++) {
+    const h = hash2(Math.round(z), 71);
+    if (h < 0.35) continue;
+    const y0 = 6 + 58 * hash2(Math.round(z), 73);
+    const y1 = y0 + 8 + 16 * hash2(Math.round(z), 79);
+    const w = 0.4 + 0.8 * hash2(Math.round(z), 83);
+    const f0 = cliffFaceX(z, y0) + 0.06;
+    const f1 = cliffFaceX(z, y1) + 0.06;
+    // A dark vertical crevice, wound for a +X normal.
+    faces.push({
+      pts: [[f0, y0, z - w], [f1, y1, z - w], [f1, y1, z + w], [f0, y0, z + w]],
+      colour: CREVICE,
+      sortBias: 0.6,
+    });
+    // A fine snow seam beside it, thinner and brighter.
+    if (hash2(Math.round(z), 89) > 0.5) {
+      const s0 = cliffFaceX(z, y0 + 3) + 0.08;
+      const s1 = cliffFaceX(z, y1 - 2) + 0.08;
+      const sw = 0.18 + 0.3 * hash2(Math.round(z), 97);
+      faces.push({
+        pts: [[s0, y0 + 3, z + w + 1.5], [s1, y1 - 2, z + w + 1.5],
+              [s1, y1 - 2, z + w + 1.5 + sw], [s0, y0 + 3, z + w + 1.5 + sw]],
+        colour: SEAM,
+        sortBias: 0.7,
+      });
+    }
+  }
 }
 
 // The cliff's near end, closed so it is not a freestanding sheet: a -Z facing
 // return wall at z=-55 extending 350 m towards -X, whose summit is a snowy
-// sloped band. Wound so its normals point -Z, towards the opening camera.
+// sloped band. The silhouette is broken with stepped tapered rock spurs and a
+// sloping snowy talus at its base, and its foot is grounded in a snowbank with
+// clustered firs and a varied ice edge. Wound so its normals point -Z, towards
+// the opening camera.
 function cliffReturn() {
   const faces = [];
   const zEnd = -55;
@@ -279,56 +340,240 @@ function cliffReturn() {
       pts: [[xb, snowB, zEnd], [xa, snowA, zEnd], [xa, ta, zEnd], [xb, tb, zEnd]],
       colour: SNOW,
     });
+    // A sloping snowy talus at the base, leaning out towards the camera so the
+    // foot of the wall is grounded rather than a hard 90-degree corner. Wound
+    // like the bank top so its normal points up and towards the camera.
+    const tal = 1.5 + 3.5 * vnoise(x * 0.07, 4.9);
+    faces.push({
+      pts: [[xa, 0, zEnd - 2.5], [xa, tal, zEnd], [xb, tal, zEnd], [xb, 0, zEnd - 2.5]],
+      colour: BANK_SNOW,
+    });
   }
+  addReturnSpurs(faces, zEnd, topAt);
+  addTalusSkirt(faces);
+  addFootBank(faces, zEnd);
   return faces;
 }
 
-// Layered ledges: runs of short horizontal snow shelves (5-12 m) with varying
-// thickness, proud of the face and lit from above, over irregular spans at a
-// few heights. Wound so their normals point up.
-function ledgeFaces() {
-  const faces = [];
-  for (const ledgeY of [22, 44, 66]) {
-    let z = -45;
-    let guard = 0;
-    while (z < 160 && guard++ < 60) {
-      // Whether a ledge starts here, and how long / thick it is.
-      const on = hash2(Math.round(z), ledgeY);
-      if (on < 0.45) {
-        z += 6;
-        continue;
-      }
-      const len = 5 + 7 * hash2(Math.round(z) + 1, ledgeY + 3);
-      const thick = 6 + 8 * hash2(Math.round(z) + 2, ledgeY + 7);
-      const z1 = Math.min(z + len, 160);
-      const xa = cliffFaceX(z, ledgeY);
-      const xb = cliffFaceX(z1, ledgeY);
+// The talus skirt: one continuous, low sloping rock skirt tying the return
+// corner to both walls. A single shared sequence of profiles, each a ground
+// base (x, z) and a wall point (x, z) at height h, runs from the return wall
+// round the corner onto the cliff face. Adjoining profiles are triangulated
+// with shared vertices, so the skirt is one connected surface — not slabs.
+// Wound so every outward face points towards +X or -Z and up, towards the
+// opening camera. Thin snow streaks run down the slope.
+const TALUS_PROFILES = [
+  { base: [-55, -68], wall: [-55, -55], h: 9 },
+  { base: [-30, -70], wall: [-30, -55], h: 15 },
+  { base: [-12, -73], wall: [-12, -55], h: 24 },
+  { base: [4, -70], wall: [-4, -55], h: 32 },
+  { base: [13, -57], wall: [-2, -52], h: 35 },
+  { base: [14, -42], wall: [-2, -42], h: 22 },
+  { base: [10, -29], wall: [-2, -29], h: 13 },
+  { base: [3, -14], wall: [-1, -14], h: 5 },
+];
+
+function addTalusSkirt(faces) {
+  const n = TALUS_PROFILES.length;
+  for (let i = 0; i < n - 1; i++) {
+    const a = TALUS_PROFILES[i];
+    const b = TALUS_PROFILES[i + 1];
+    const B0 = [a.base[0], 0, a.base[1]];
+    const W0 = [a.wall[0], a.h, a.wall[1]];
+    const W1 = [b.wall[0], b.h, b.wall[1]];
+    const B1 = [b.base[0], 0, b.base[1]];
+    // Two triangles wound so the normal points outward (+X or -Z) and up.
+    faces.push({ pts: [B0, W0, W1], colour: TALUS_SLAB });
+    faces.push({ pts: [B0, W1, B1], colour: TALUS_SLAB });
+    // A thin snow streak down the slope, sharing the wall edge so it stays
+    // connected to the skirt; a sortBias keeps it proud of the slate.
+    if (hash2(i, 401) > 0.45) {
+      const f = 0.4 + 0.3 * hash2(i, 409);
+      const P0 = [
+        W0[0] + (B0[0] - W0[0]) * f,
+        W0[1] + (B0[1] - W0[1]) * f,
+        W0[2] + (B0[2] - W0[2]) * f,
+      ];
+      const P1 = [
+        W1[0] + (B1[0] - W1[0]) * f,
+        W1[1] + (B1[1] - W1[1]) * f,
+        W1[2] + (B1[2] - W1[2]) * f,
+      ];
       faces.push({
-        pts: [[xa, ledgeY, z], [xb, ledgeY, z1], [xb + thick, ledgeY, z1], [xa + thick, ledgeY, z]],
-        colour: SNOW,
+        pts: [W0, W1, P1, P0],
+        colour: TALUS_STREAK,
+        sortBias: 0.7,
       });
-      z = z1 + 4 + 6 * hash2(Math.round(z1), ledgeY + 11);
     }
   }
+}
+
+// Stepped tapered rock spurs that break the return's straight silhouette near
+// the corner. Each is two stacked triangles (wound -Z like the wall) rising in
+// steps above the summit, so the skyline is not a clean box edge.
+function addReturnSpurs(faces, zEnd, topAt) {
+  for (let k = 0; k < 6; k++) {
+    const x = -8 - k * 26 - 9 * hash2(k, 111);
+    const t = topAt(x);
+    const h = 5 + 9 * hash2(k, 113);
+    const w = 4 + 6 * hash2(k, 117);
+    // Lower step (wound -Z: right-to-left base so the normal points -Z).
+    faces.push({
+      pts: [[x + w, t, zEnd], [x - w, t, zEnd], [x, t + h, zEnd]],
+      colour: RETURN_ROCK,
+    });
+    // Upper step, narrower and higher, so the spur is stepped and tapered.
+    faces.push({
+      pts: [[x + w * 0.55, t + h * 0.45, zEnd], [x - w * 0.55, t + h * 0.45, zEnd],
+            [x, t + h * 1.35, zEnd]],
+      colour: RETURN_ROCK,
+    });
+  }
+}
+
+// A snowbank with clustered dark firs and a varied ice edge grounding the foot
+// of the return, so the corner sits on snow rather than in open water. Kept
+// clear of the sightline to the tunnel (which is far to the right at x~0).
+function addFootBank(faces, zEnd) {
+  const zf = zEnd - 4;
+  // The bank mound: an up-facing top (bankFaces pattern) plus a front lip at
+  // zf-3 (body pattern, -Z), with a varied height so the ice edge is irregular.
+  for (let x = -150; x < 0; x += 18) {
+    const xa = x;
+    const xb = Math.min(x + 18, 0);
+    const ha = 1.2 + 2.6 * vnoise(xa * 0.06, 3.1);
+    const hb = 1.2 + 2.6 * vnoise(xb * 0.06, 3.1);
+    faces.push({
+      pts: [[xa, ha, zf - 3], [xa, hb, zf + 3], [xb, hb, zf + 3], [xb, ha, zf - 3]],
+      colour: BANK_SNOW,
+    });
+    // The shore: the bank slopes down to the ice and the waterline wanders
+    // +-5 m, so the join is a sloping shore rather than a straight dark lip.
+    const zsa = zf - 3 + (hash2(Math.round(xa), 307) - 0.5) * 10;
+    const zsb = zf - 3 + (hash2(Math.round(xb), 307) - 0.5) * 10;
+    faces.push({
+      pts: [[xa, ha, zf - 3], [xb, hb, zf - 3], [xb, 0, zsb], [xa, 0, zsa]],
+      colour: BANK_SNOW,
+    });
+  }
+  // Clustered dark firs on the bank.
+  for (let m = 0; m < 10; m++) {
+    const x = -140 + 140 * hash2(m, 121);
+    const z = zf + (hash2(m, 127) - 0.5) * 4;
+    const base = 1.2 + 2.6 * vnoise(x * 0.06, 3.1);
+    const hgt = 6 + 8 * hash2(m, 131);
+    const w = 0.2 * hgt;
+    const tiers = [
+      [0.0, 0.55, w],
+      [0.35, 0.8, w * 0.75],
+      [0.6, 1.0, w * 0.5],
+    ];
+    for (const [f0, f1, tw] of tiers) {
+      const y0 = base + f0 * hgt;
+      const y1 = base + f1 * hgt;
+      faces.push({
+        pts: [[x + tw, y0, z], [x - tw, y0, z], [x, y1, z]],
+        colour: CONIFER,
+      });
+      faces.push({
+        pts: [[x, y0, z + tw], [x, y0, z - tw], [x, y1, z]],
+        colour: CONIFER,
+      });
+    }
+  }
+}
+
+// Exported so the test can inspect the same faces the renderer draws.
+export function talusSkirtFaces() {
+  const faces = [];
+  addTalusSkirt(faces);
   return faces;
 }
 
-// Two or more receding layers of continuous jagged snow ridgelines. Each layer
-// is one ridgeline sampled every ~12 m across x=-900..850. Every column is a
-// shared triple of vertices — foot (y=0, z=L.z-65), snowline (y=h*snowFracAt(x),
-// z=L.z-23+noise*12) and crest (y=h, z=L.z) — and neighbouring columns are
-// joined by triangles: dark rock under the snowline, snow above. The snowline
-// and the column x both wander (the x by up to 8 m), so the snow/rock boundary
-// and the facet edges are real diagonals in 3D and the slope normals light them
-// instead of a flat checkerboard. Shared edges reuse the very same vertex
-// arrays, so adjacent columns meet without holes. Kept below the visible moon's
-// elevation so they never cover it at t=0.
+export function footBankFaces(zEnd = -55) {
+  const faces = [];
+  addFootBank(faces, zEnd);
+  return faces;
+}
+
+// Irregular connected rock outcrops rooted in the cliff: broken correlated runs
+// of tapered dark rock ledges with thin jagged blue snow crusts, projecting a
+// little from the face, with a dark underside descending to the wall so they
+// read from below as well as above. Clear of the portal zone. Exported so the
+// test can inspect the same faces the renderer draws.
+export function outcropFaces() {
+  const faces = [];
+  const z0 = -48;
+  const z1 = 168;
+  let z = z0;
+  let guard = 0;
+  while (z < z1 && guard++ < 48) {
+    const rs = Math.round(z * 2);
+    // The run: an elevation band and a length; segments within a run share the
+    // band (correlated) with a small drift so they read connected.
+    const runY = 8 + 68 * hash2(rs, 61);
+    const runLen = 7 + 16 * hash2(rs, 67);
+    const zRun = Math.min(z + runLen, z1);
+    const nSeg = 2 + Math.floor(2 * hash2(rs, 71)); // 2..3 connected segments
+    const segLen = (zRun - z) / nSeg;
+    for (let s = 0; s < nSeg && z < zRun; s++) {
+      const za = z + s * segLen;
+      const zb = Math.min(za + segLen, zRun);
+      const y = clamp(runY + (hash2(rs + s, 83) - 0.5) * 6, 8, 76);
+      const seed = rs + s;
+      const proj = 1 + 4 * hash2(seed, 97); // 1..5 m proud of the face
+      const under = 3 + 7 * hash2(seed, 101); // 3..10 m descent to the wall
+      const crust = 0.25 + 0.65 * hash2(seed, 103); // 0.25..0.9 m thick
+      // Portal clearance: no shelf (whole outcrop span) across |z|<9 at
+      // y=26..45.
+      if (zb > -9 && za < 9 && y + crust >= 26 && y - under <= 45) continue;
+      pushOutcrop(faces, za, zb, y, proj, under, crust);
+    }
+    z = zRun + 3 + 8 * hash2(Math.round(zRun * 2), 89);
+  }
+  return faces;
+}
+
+// One outcrop segment: an up-facing snow crust, a dark tapered underside
+// descending to the wall, and a dark front rim. Wound so the crust reads from
+// above and the underside from below. The wall-side vertices sit exactly on
+// cliffFaceX at their own height, so the outcrop is rooted in the cliff.
+function pushOutcrop(faces, za, zb, y, proj, under, crust) {
+  const yc = y + crust;
+  const yb = y - under;
+  const wac = cliffFaceX(za, yc);
+  const wbc = cliffFaceX(zb, yc);
+  const wab = cliffFaceX(za, yb);
+  const wbb = cliffFaceX(zb, yb);
+  // Top snow crust (up-facing).
+  faces.push({
+    pts: [[wac, yc, za], [wbc, yc, zb], [wbc + proj, yc, zb], [wac + proj, yc, za]],
+    colour: LEDGE_SNOW,
+  });
+  // Dark tapered underside (down and out-facing), descending to the wall.
+  faces.push({
+    pts: [[wac + proj, y, za], [wbc + proj, y, zb], [wbb, yb, zb], [wab, yb, za]],
+    colour: LEDGE_ROCK,
+  });
+  // Dark front rim (out-facing).
+  faces.push({
+    pts: [[wac + proj, yc, za], [wbc + proj, yc, zb], [wbc + proj, y, zb], [wac + proj, y, za]],
+    colour: LEDGE_ROCK,
+  });
+}
+
+// Two or more receding layers of continuous jagged snow ridgelines, toned so
+// they read as clearly separated dark / mid / pale bands with stronger
+// atmospheric haze instead of washed-out flat white. Each layer is one
+// ridgeline sampled every ~12 m across x=-900..850, with several shaded ridged
+// facets through the snow and heights varied across the width. Kept below the
+// visible moon's elevation so they never cover it at t=0.
 function ridgeFaces() {
   const faces = [];
   const layers = [
-    { z: 190, hMin: 40, hMax: 115, seed: 11 },
-    { z: 400, hMin: 65, hMax: 165, seed: 22 },
-    { z: 620, hMin: 115, hMax: 205, seed: 33 },
+    { z: 190, hMin: 40, hMax: 115, seed: 11, snowK: 0.62, darkK: 0.6, pale: 0.0 },
+    { z: 400, hMin: 65, hMax: 165, seed: 22, snowK: 0.8, darkK: 0.8, pale: 0.35 },
+    { z: 620, hMin: 115, hMax: 205, seed: 33, snowK: 0.95, darkK: 0.95, pale: 0.7 },
   ];
   for (const L of layers) {
     const step = 12;
@@ -364,24 +609,41 @@ function ridgeFaces() {
         crest: [x, h, L.z],
       };
     });
+    // Per-layer tints: the snow is scaled and faded towards the pale band; the
+    // dark facets are scaled so the near layer reads darkest.
+    const snowBase = mixCol(scaled(RIDGE_SNOW, L.snowK), RIDGE_PALE, L.pale);
+    const darkBase = scaled(RIDGE_DARK, L.darkK);
     // Each neighbouring pair is joined by four triangles, wound so every
     // normal points up and towards the camera: two dark under the snowline,
-    // two snowy above.
+    // two snowy above. Several shaded ridged facets run through the snow.
     for (let i = 0; i < cols.length - 1; i++) {
       const A = cols[i];
       const B = cols[i + 1];
       const v = hash2(i * 13, L.seed + 3);
-      const dark = scaled(RIDGE_DARK, 0.8 + 0.4 * v);
-      const snow = scaled(RIDGE_SNOW, 0.88 + 0.24 * hash2(i * 13 + 1, L.seed + 3));
+      const dark = scaled(darkBase, 0.8 + 0.4 * v);
+      const snow = scaled(snowBase, 0.86 + 0.28 * hash2(i * 13 + 1, L.seed + 3));
+      const facet = scaled(snowBase, 0.7 + 0.2 * hash2(i * 13 + 2, L.seed + 5));
       faces.push(
         { pts: [A.foot, A.snow, B.snow], colour: dark },
         { pts: [A.foot, B.snow, B.foot], colour: dark },
         { pts: [A.snow, A.crest, B.snow], colour: snow },
-        { pts: [A.crest, B.crest, B.snow], colour: snow },
+        { pts: [A.crest, B.crest, B.snow], colour: facet },
       );
     }
   }
   return faces;
+}
+
+function scaled(c, k) {
+  return [c[0] * k, c[1] * k, c[2] * k];
+}
+
+function mixCol(a, b, t) {
+  return [
+    a[0] + (b[0] - a[0]) * t,
+    a[1] + (b[1] - a[1]) * t,
+    a[2] + (b[2] - a[2]) * t,
+  ];
 }
 
 // The continuous far snowbank the trees are rooted on: one unbroken mound of
@@ -483,7 +745,7 @@ export function valleyFaces() {
     cachedFaces = [].concat(
       cliffFaces(),
       cliffReturn(),
-      ledgeFaces(),
+      outcropFaces(),
       ridgeFaces(),
       bankFaces(),
       coniferFaces(),
