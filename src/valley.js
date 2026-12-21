@@ -346,8 +346,68 @@ function cliffReturn() {
     });
   }
   addReturnSpurs(faces, zEnd, topAt);
+  addCornerButtresses(faces, zEnd);
   addFootBank(faces, zEnd);
   return faces;
+}
+
+// A continuous irregular fan of large shaded rock buttresses wrapping the
+// vertical corner where the closing return meets the cliff at (0, 0, zEnd).
+// The fan runs from z=-85 to z=-12 with its feet spread over x=-50..+18 and
+// receding to x<=0 at summits staggered 10..76 m; every sloping face carries a
+// broken diagonal snow cap. It covers the vertical join, ties into the foot
+// bank, and stays clear of the portal: the feet nearest the portal are kept
+// low so the tunnel sightline is never cut. Wound so the outward faces point
+// towards the opening camera.
+function addCornerButtresses(faces, zEnd) {
+  const zA = -85;
+  const zB = -12;
+  const count = 13;
+  for (let k = 0; k < count; k++) {
+    const u = k / (count - 1);
+    const zc = zA + (zB - zA) * u + (vnoise(k * 2.9, 211) - 0.5) * 6;
+    const zw = 8 + 8 * hash2(k, 213);
+    const za = Math.max(zc - zw / 2, zA);
+    const zb = Math.min(zc + zw / 2, zB);
+    // Foot spread over x=-50..+18, staggered so the fan's feet cover the range.
+    const xOut = -50 + 68 * hash2(k, 217);
+    // Summit recedes to x<=0, staggered.
+    const xSum = -1 - 6 * hash2(k, 221);
+    // Height staggered 10..76 m; the feet nearest the portal are kept low so
+    // the tunnel sightline stays clear.
+    const hRaw = 10 + 66 * hash2(k, 219);
+    const portalFade = smoothstep(-34, -12, zc);
+    const h = Math.max(10, hRaw * (1 - 0.6 * portalFade));
+    // Outward sloped face, wound so the normal points towards the camera.
+    faces.push({
+      pts: [
+        [xOut, 0, za],
+        [xSum, h, za],
+        [xSum, h, zb],
+        [xOut, 0, zb],
+      ],
+      colour: RETURN_ROCK,
+    });
+    // Broken diagonal snow cap on the sloping face, a touch proud of it so the
+    // diagonal edge reads; the two ends drop by different amounts.
+    const capOff = 0.14;
+    const capDrop = 2 + 4 * hash2(k, 223);
+    const f1 = 0.7 + 0.6 * hash2(k, 225);
+    const f2 = 0.7 + 0.6 * hash2(k, 227);
+    const d1 = Math.min(capDrop * f1, h);
+    const d2 = Math.min(capDrop * f2, h);
+    const xb1 = xSum + (xOut - xSum) * (d1 / h);
+    const xb2 = xSum + (xOut - xSum) * (d2 / h);
+    faces.push({
+      pts: [
+        [xSum + capOff, h, za],
+        [xSum + capOff, h, zb],
+        [xb2 + capOff, h - d2, zb],
+        [xb1 + capOff, h - d1, za],
+      ],
+      colour: SNOW,
+    });
+  }
 }
 
 // Stepped tapered rock spurs that break the return's straight silhouette near
@@ -389,10 +449,13 @@ function addFootBank(faces, zEnd) {
       pts: [[xa, ha, zf - 3], [xa, hb, zf + 3], [xb, hb, zf + 3], [xb, ha, zf - 3]],
       colour: BANK_SNOW,
     });
-    // The varied ice edge: a thin dark line where the bank meets the ice.
+    // The shore: the bank slopes down to the ice and the waterline wanders
+    // +-5 m, so the join is a sloping shore rather than a straight dark lip.
+    const zsa = zf - 3 + (hash2(Math.round(xa), 307) - 0.5) * 10;
+    const zsb = zf - 3 + (hash2(Math.round(xb), 307) - 0.5) * 10;
     faces.push({
-      pts: [[xb, 0, zf - 3], [xa, 0, zf - 3], [xa, hb * 0.5, zf - 3], [xb, ha * 0.5, zf - 3]],
-      colour: [30, 44, 70],
+      pts: [[xa, ha, zf - 3], [xb, hb, zf - 3], [xb, 0, zsb], [xa, 0, zsa]],
+      colour: BANK_SNOW,
     });
   }
   // Clustered dark firs on the bank.
@@ -420,6 +483,19 @@ function addFootBank(faces, zEnd) {
       });
     }
   }
+}
+
+// Exported so the test can inspect the same faces the renderer draws.
+export function cornerButtressFaces(zEnd = -55) {
+  const faces = [];
+  addCornerButtresses(faces, zEnd);
+  return faces;
+}
+
+export function footBankFaces(zEnd = -55) {
+  const faces = [];
+  addFootBank(faces, zEnd);
+  return faces;
 }
 
 // Irregular connected rock outcrops rooted in the cliff: broken correlated runs

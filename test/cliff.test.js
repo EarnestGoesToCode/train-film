@@ -12,6 +12,8 @@ import {
   valleyShade,
   outcropFaces,
   cliffFaceX,
+  cornerButtressFaces,
+  footBankFaces,
   LEDGE_SNOW,
 } from '../src/valley.js';
 
@@ -49,6 +51,81 @@ test('no outcrop shelf sits across the portal zone |z|<9, y=26..45', () => {
       );
     }
   }
+});
+
+// --- the corner buttress fan and the foot-bank shore (send-back 1) ---
+
+test('the corner buttress fan wraps the return corner', () => {
+  const fan = cornerButtressFaces();
+  assert.ok(fan.length > 0, 'no buttress faces were built');
+  // The rock bodies are the faces with feet at y=0; the snow caps ride above.
+  const ramps = fan.filter((f) => f.pts.some(([, y]) => y === 0));
+  assert.ok(ramps.length >= 8, `only ${ramps.length} buttress rock bodies`);
+  let zmin = Infinity;
+  let zmax = -Infinity;
+  let footMin = Infinity;
+  let footMax = -Infinity;
+  const hs = [];
+  for (const f of ramps) {
+    let summitX = -Infinity;
+    for (const [x, y, z] of f.pts) {
+      zmin = Math.min(zmin, z);
+      zmax = Math.max(zmax, z);
+      if (y === 0) {
+        footMin = Math.min(footMin, x);
+        footMax = Math.max(footMax, x);
+      } else {
+        summitX = Math.max(summitX, x);
+        hs.push(y);
+      }
+      // Every rock vertex above the ground recedes to x<=0 at the summit.
+      if (y > 0) {
+        assert.ok(x <= 0, `a buttress summit vertex is at x=${x}`);
+      }
+    }
+  }
+  assert.ok(zmin <= -84 && zmax >= -13, `fan z range ${zmin}..${zmax}`);
+  assert.ok(footMin >= -50 && footMax <= 18, `fan feet out of -50..+18: ${footMin}..${footMax}`);
+  assert.ok(footMax - footMin > 40, `fan feet span only ${footMax - footMin} m`);
+  const hmin = Math.min(...hs);
+  const hmax = Math.max(...hs);
+  assert.ok(hmin >= 10 && hmax <= 76, `heights out of 10..76: ${hmin}..${hmax}`);
+  assert.ok(hmax - hmin > 30, `heights span only ${hmax - hmin} m`);
+  const distinct = new Set(hs.map((v) => Math.round(v))).size;
+  assert.ok(distinct > 8, `only ${distinct} distinct heights`);
+});
+
+test('no buttress or shore vertex sits in the portal zone', () => {
+  for (const f of cornerButtressFaces().concat(footBankFaces())) {
+    for (const [x, y, z] of f.pts) {
+      assert.ok(
+        !(Math.abs(z) < 9 && y >= 26 && y <= 45),
+        `vertex in portal zone: [${x}, ${y}, ${z}]`,
+      );
+    }
+  }
+});
+
+test('the foot bank ends in a sloping shore, not a straight dark lip', () => {
+  const bank = footBankFaces();
+  for (const f of bank) {
+    const [r, g, b] = f.colour;
+    assert.ok(!(r === 30 && g === 44 && b === 70), 'the ruler-straight dark lip is still there');
+  }
+  // The shore: faces running from the bank top down to y=0, waterline wandering.
+  let shore = 0;
+  const zs = [];
+  for (const f of bank) {
+    const ys = f.pts.map(([, y]) => y);
+    if (Math.min(...ys) === 0 && Math.max(...ys) > 0) {
+      shore++;
+      for (const [, y, z] of f.pts) if (y === 0) zs.push(z);
+    }
+  }
+  assert.ok(shore >= 8, `only ${shore} shore faces`);
+  const zmin = Math.min(...zs);
+  const zmax = Math.max(...zs);
+  assert.ok(zmax - zmin > 4, `the waterline barely wanders: ${zmin}..${zmax}`);
 });
 
 // --- the terrain never overexposes ---
