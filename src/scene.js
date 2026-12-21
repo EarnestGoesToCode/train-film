@@ -29,6 +29,7 @@ import {
   drawHeadlampBeam,
 } from './tunnel.js';
 import { drawSnow } from './snow.js';
+import { drawGlass } from './glass.js';
 import { FPS, FRAMES } from './film.js';
 
 export const WIDTH = 1280;
@@ -136,12 +137,12 @@ export function sceneFaces(t, inside) {
   return train.concat(cabin);
 }
 
-// Draws one frame into buf. opts = { models = true, post = true, snow = true }:
-// each switches off a group of passes so tests can compare paths. `frame` may be
-// fractional — the shutter renders each output frame at sub-frame times, so
-// nothing here assumes an integer.
+// Draws one frame into buf. opts = { models = true, post = true, snow = true,
+// glass = true }: each switches off a group of passes so tests can compare
+// paths. `frame` may be fractional — the shutter renders each output frame at
+// sub-frame times, so nothing here assumes an integer.
 export function renderLayers(buf, frame, opts = {}) {
-  const { models = true, post = true, snow = true } = opts;
+  const { models = true, post = true, snow = true, glass = true } = opts;
 
   // 0. The base, so no pixel is left with alpha 0.
   clear(buf, BASE[0], BASE[1], BASE[2]);
@@ -205,11 +206,14 @@ export function renderLayers(buf, frame, opts = {}) {
       drawHeadlampBeam(buf, cam, t);
     }
 
-    // Pass 3: the train and the cabin, then the near truss last.
+    // Pass 3: the train and the cabin, then the near truss last. The glass is
+    // shaded onto the visible panes and the open bay in between, so the truss
+    // still occludes it.
     clearLayer(layer);
     const faces = sceneFaces(t, inside);
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
+    if (glass !== false) drawGlass(layer, cam2, faces, ids, t);
     if (!inside && cam.pos[2] < -BRIDGE.trussZ) {
       drawFaces(layer, cam2, bridgeNearFaces(), bridgeShade(), null);
     }
