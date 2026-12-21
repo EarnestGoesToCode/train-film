@@ -332,6 +332,25 @@ export function drawTunnelGlow(dst, cam, t) {
 const BEAM_TILT = 0.075;
 const BEAM_R0 = 0.3; // the cone's radius at the lamp
 
+// The facing is dominated by the beam's own axis towards the camera (head-on
+// ~1, side-on ~0), with a smaller camera-gaze term so a lens aimed at the lamp
+// still reads a little faced. The gaze alone would keep a beam pointed away
+// from the lens at full width and brightness; the axis term is what ties the
+// beam to the physical world.
+const FACING_AXIAL = 0.7;
+const FACING_GAZE = 0.3;
+
+// The corrected facing, shared by the intensity function and the draw pass so
+// the two can never disagree: the dot of the +X beam direction with the
+// normalized lamp-to-camera vector, plus a smaller camera-gaze component.
+export function beamFacing(cam, beam) {
+  const toCam = normalize(sub(cam.pos, beam.lamp));
+  const axial = clamp(dot(beam.dir, toCam), 0, 1);
+  const toLamp = normalize(sub(beam.lamp, cam.pos));
+  const gaze = clamp(dot(toLamp, cam.forward), 0, 1);
+  return clamp(FACING_AXIAL * axial + FACING_GAZE * gaze, 0, 1);
+}
+
 // The beam at time t: { lamp, dir, len, ramp }, or null while the nose is still
 // in the portal. dir is the unit axis, +X tilted down.
 export function beamAt(t) {
@@ -354,11 +373,14 @@ export function beamAt(t) {
 function beamIntensityAt(beam, facing, s, d) {
   const half = degToRad(8) * (0.7 + 0.6 * facing);
   const r = BEAM_R0 + s * Math.tan(half);
+  // A soft bell across the cone: densest on the axis, easing to nothing well
+  // inside the bounds, so there is no hard radial edge to crop.
   const radial = Math.exp(-(d * d) / (r * r));
-  // Brightness tapers along the cone and eases to nothing at its far end, so
-  // the beam never reads as a hard-edged shape.
+  // Along the axis: bright mist at the lamp, about 35% of it at the halfway
+  // mark, easing to nothing at the far end. Smooth at both ends, so the beam
+  // never reads as a hard-edged wedge.
   const u = s / beam.len;
-  const taper = 1 - u * u * 0.85 - 0.15 * u;
+  const taper = (1 - u) * (1 - u) * (1 + 0.8 * u);
   const bright = beam.ramp * (0.5 + 0.5 * facing);
   return bright * radial * taper;
 }
@@ -371,9 +393,7 @@ export function beamIntensity(cam, t, p) {
   const s = dot(a, beam.dir);
   if (s < 0 || s > beam.len) return 0;
   const perp = sub(a, scale(beam.dir, s));
-  const toLamp = normalize(sub(beam.lamp, cam.pos));
-  const facing = clamp(dot(toLamp, cam.forward), 0, 1);
-  return beamIntensityAt(beam, facing, s, length(perp));
+  return beamIntensityAt(beam, beamFacing(cam, beam), s, length(perp));
 }
 
 // Throws the 34 m cone of luminous air. A per-pixel pass bound to the cone's
@@ -386,8 +406,7 @@ export function drawHeadlampBeam(dst, cam, t) {
   const { lamp, dir, len } = beam;
 
   // Screen bounds of the cone: the lamp plus the far disc of radius rFar.
-  const toLamp = normalize(sub(lamp, cam.pos));
-  const facing = clamp(dot(toLamp, cam.forward), 0, 1);
+  const facing = beamFacing(cam, beam);
   const half = degToRad(8) * (0.7 + 0.6 * facing);
   const rFar = BEAM_R0 + len * Math.tan(half);
   const side = normalize(cross(dir, [0, 1, 0]));
@@ -456,8 +475,13 @@ export function drawHeadlampBeam(dst, cam, t) {
     }
   }
 
+  // The lamp's own flare, last so it sits over the cone's root.
+  drawLampFlare(dst, cam, beam);
+
   // Bright snowy shoulders: a soft pool where the raked beam lands on the deck
-  // ahead of the engine, widening as the beam faces the camera.
+  // ahead of the engine, widening as the beam faces the camera. Kept to the
+  // deck shoulders (|z| <= 2.5 m) and feathered at both ends, so it never
+  // crops hard or spills off the deck.
   const poolX = lamp[0] + len * 0.55;
   const poolR = 3 + 3 * facing;
   const q0 = project(cam, [poolX - poolR, 31.7, -poolR]);
@@ -484,9 +508,68 @@ export function drawHeadlampBeam(dst, cam, t) {
         const ez = wz / (poolR * 0.7);
         const d2 = ex * ex + ez * ez;
         if (d2 >= 1) continue;
-        const fall = 1 - d2;
-        addGlow(data, row + sx * 4, beam.ramp * 0.35 * fall * fall, LAMP);
+        // Feather the pool across the deck shoulders: a smooth fade to nothing
+        // at |z| = 2.5 m, so the pool stays on the deck and never crops.
+        const zf = 1 - smoothstep(1.7, 2.5, Math.abs(wz));
+        const fall = (1 - d2) * (1 - d2) * zf;
+        addGlow(data, row + sx * 4, beam.ramp * 0.35 * fall, LAMP);
       }
+    }
+  }
+}
+
+// --- the lamp flare ---
+// A soft, concentrated blue-white glow ~0.6 m across, centred precisely on the
+// lamp itself. The lamp sits flush on the nose face, so any lens behind the
+// nose plane is blocked by the nose: the flare fades out there instead of
+// bleeding round the silhouette. Drawn inside the beam pass, before the train,
+// so the near truss still paints over it.
+const FLARE = [205, 228, 255];
+const FLARE_R = 0.6;
+const FLARE_AMT = 0.55;
+
+function drawLampFlare(dst, cam, beam) {
+  const vis = smoothstep(beam.lamp[0] - 0.6, beam.lamp[0] + 0.2, cam.pos[0]);
+  if (vis <= 0) return;
+  const { width, height, data } = dst;
+  const q = project(cam, beam.lamp);
+  if (!q) return;
+  // The flare's screen radius: a little over 2 FLARE_R at the lamp's depth,
+  // enough to cover the gaussian's tail without a visible edge.
+  const rad = Math.max(4, FLARE_R * 2.4 * q.scale);
+  const x0 = Math.max(0, Math.floor(q.x - rad));
+  const x1 = Math.min(width - 1, Math.ceil(q.x + rad));
+  const y0 = Math.max(0, Math.floor(q.y - rad));
+  const y1 = Math.min(height - 1, Math.ceil(q.y + rad));
+
+  const [fx, fy, fz] = cam.forward;
+  const [rx, ry, rz] = cam.right;
+  const [ux, uy, uz] = cam.up;
+  const focal = cam.focal;
+  const w2 = width / 2;
+  const h2 = height / 2;
+  const [px, py, pz] = cam.pos;
+  const wx = beam.lamp[0] - px;
+  const wy = beam.lamp[1] - py;
+  const wz = beam.lamp[2] - pz;
+  const w2len = wx * wx + wy * wy + wz * wz;
+
+  for (let sy = y0; sy <= y1; sy++) {
+    const vUp = h2 - sy;
+    const row = sy * width * 4;
+    for (let sx = x0; sx <= x1; sx++) {
+      const hdx = sx - w2;
+      const dx = fx * focal + rx * hdx + ux * vUp;
+      const dy = fy * focal + ry * hdx + uy * vUp;
+      const dz = fz * focal + rz * hdx + uz * vUp;
+      const vl = Math.sqrt(dx * dx + dy * dy + dz * dz);
+      if (vl < 1e-9) continue;
+      // Perpendicular distance from the lamp to this pixel's ray.
+      const sc = (dx * wx + dy * wy + dz * wz) / vl;
+      if (sc < 0) continue;
+      const perp2 = Math.max(0, w2len - sc * sc);
+      const amt = FLARE_AMT * vis * Math.exp(-perp2 / (FLARE_R * FLARE_R));
+      if (amt > 0.004) addGlow(data, row + sx * 4, amt, FLARE);
     }
   }
 }
