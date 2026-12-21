@@ -20,6 +20,12 @@ import {
   drawPierShadows,
 } from './bridge.js';
 import { smoothstep } from './mathutil.js';
+import {
+  tunnelFaces,
+  tunnelShade,
+  drawTunnelGlow,
+  drawHeadlampBeam,
+} from './tunnel.js';
 import { FPS, FRAMES } from './film.js';
 
 export const WIDTH = 1280;
@@ -158,9 +164,23 @@ export function renderLayers(buf, frame, opts = {}) {
     }
     clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
+    // Pass 1: the portal and the bridge's far geometry, behind the train.
     if (!inside) {
+      drawFaces(layer, cam2, tunnelFaces(), tunnelShade());
       drawFaces(layer, cam2, bridgeFarFaces(), bridgeShade(), null);
     }
+    compositeLayer(buf, layer, 2);
+
+    // Pass 2: the approach glow and the headlamp beam, added straight onto the
+    // frame so they stay soft (never an opaque overlay) and sit behind the
+    // train and the near truss that pass 3 paints over them.
+    if (!inside) {
+      drawTunnelGlow(buf, cam, t);
+      drawHeadlampBeam(buf, cam, t);
+    }
+
+    // Pass 3: the train and the cabin, then the near truss last.
+    clearLayer(layer);
     const faces = trainFaces(t).concat(cabinFaces(t, inside));
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
