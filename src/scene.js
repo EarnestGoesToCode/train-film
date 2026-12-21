@@ -11,6 +11,7 @@ import { makeShade } from './lighting.js';
 import { clearLayer, compositeLayer, bloom, vignette } from './post.js';
 import { trainFaces } from './train.js';
 import { cabinFaces } from './cabin.js';
+import { drawIce, valleyFaces, valleyShade } from './valley.js';
 import { smoothstep } from './mathutil.js';
 import { FPS, FRAMES } from './film.js';
 
@@ -109,11 +110,30 @@ export function renderLayers(buf, frame, opts = {}) {
   // 1. The moving camera and the per-frame environment.
   const cam = cameraAt(frame, buf.width, buf.height);
   const env = envAt(frame);
+  const t = timeAt(frame);
+  const cx = coachX(t);
+  // The lens is in the compartment once it has passed the opening plane: the
+  // cabin layers are then drawn in order, in front of the shell, and the
+  // landscape behind it is hidden.
+  const inside =
+    cam.pos[2] > -1.6 &&
+    cam.pos[0] >= cx - 10.2 && cam.pos[0] <= cx + 10.2 &&
+    cam.pos[1] >= 32.9 && cam.pos[1] <= 35.9;
 
   // 2. The sky.
   drawSky(buf, cam);
 
-  // 3. The train and the cabin, antialiased in a 2x layer and composited down.
+  // 3. The valley: the frozen river (a per-pixel ice pass), then the static
+  //    terrain, drawn after the sky and before every train/cabin face as its
+  //    own pass — never intermixed with the cabin's sort biases. Skipped when
+  //    the lens is inside the carriage, where the landscape is hidden, and when
+  //    models are off, so models:false omits all geometry including terrain.
+  if (models && !inside) {
+    drawIce(buf, cam);
+    drawFaces(buf, cam, valleyFaces(), valleyShade());
+  }
+
+  // 4. The train and the cabin, antialiased in a 2x layer and composited down.
   //    The face ids are cleared each frame and kept between calls, like the
   //    layer.
   if (models) {
@@ -125,23 +145,15 @@ export function renderLayers(buf, frame, opts = {}) {
     }
     clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
-    const t = timeAt(frame);
-    // The lens is in the compartment once it has passed the opening plane:
-    // the cabin layers are then drawn in order, in front of the shell.
-    const cx = coachX(t);
-    const inside =
-      cam.pos[2] > -1.6 &&
-      cam.pos[0] >= cx - 10.2 && cam.pos[0] <= cx + 10.2 &&
-      cam.pos[1] >= 32.9 && cam.pos[1] <= 35.9;
     const faces = trainFaces(t).concat(cabinFaces(t, inside));
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
     compositeLayer(buf, layer, 2);
   }
 
-  // 4. The exposure ramp, bloom and vignette.
+  // 5. The exposure ramp, bloom and vignette.
   if (post) {
-    exposureRamp(buf, timeAt(frame));
+    exposureRamp(buf, t);
     bloom(buf, { threshold: 215, radius: 24, amount: 0.42 });
     vignette(buf, 0.25);
   }

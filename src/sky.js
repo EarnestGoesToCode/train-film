@@ -3,14 +3,32 @@
 // hash of position, so a frame always renders the same bytes and stars never
 // crawl between frames.
 
-import { clamp, smoothstep } from './mathutil.js';
+import { clamp, smoothstep, degToRad } from './mathutil.js';
 import { gradient, hash2 } from './color.js';
 import { normalize } from './vec3.js';
 import { horizonY } from './camera.js';
 
 // A normalized world vector for a high moon a little behind the camera's
-// start: high (+y), behind the opening shot (-z).
+// start: high (+y), behind the opening shot (-z). This is the LIGHT source:
+// the cold key that shades the snow and ice. The opening camera looks away
+// from it, so it is never seen directly.
 export const MOON_DIR = normalize([-0.30, 0.86, -0.41]);
+
+// The one VISIBLE lunar disc, art-directed along this normalized direction so
+// it sits upper right in the opening. It is fixed in world space (a direction,
+// not a position), so it hangs still as the drone moves and there is never a
+// second disc: the sky pass draws the disc here and nowhere else.
+export const VISIBLE_MOON_DIR = normalize([0.05, 0.22, 1]);
+
+// The film's framing, for sizing the disc: 720p with a 55-degree vertical
+// field of view. The moon's angular sizes are set so the crisp core reads ~18 px
+// and the soft halo ~100 px at this framing; being angles, they scale with the
+// frame like a real object at any other size.
+const REF_FOCAL = 360 / Math.tan(degToRad(55) / 2);
+const MOON_CORE_ANG = 18 / REF_FOCAL; // crisp cool-white core radius
+const MOON_HALO_ANG = 100 / REF_FOCAL; // soft blue halo reach
+const MOON_EDGE_ANG = 1.5 / REF_FOCAL; // a ~1.5 px crisp edge
+const MOON_HALO_COS = Math.cos(MOON_HALO_ANG); // cheap reject before acos
 
 // Night gradient by elevation: 0 (horizon) to 1 (straight up). The horizon is
 // always lighter than the top.
@@ -92,8 +110,8 @@ for (let i = 0; i < LUT_N; i++) {
 }
 
 // Fills every pixel above horizonY(cam) with the gradient, the stars and the
-// moon glow, in one pass over the rows. No per-pixel allocation; plain numbers
-// in the inner loop. A light dither keeps the gradient from banding.
+// visible moon, in one pass over the rows. No per-pixel allocation; plain
+// numbers in the inner loop. A light dither keeps the gradient from banding.
 export function drawSky(buf, cam) {
   const { width, height, data } = buf;
   const horizon = horizonY(cam);
@@ -103,7 +121,7 @@ export function drawSky(buf, cam) {
   const [fx, fy, fz] = cam.forward;
   const [rx, ry, rz] = cam.right;
   const [ux, uy, uz] = cam.up;
-  const [mx, my, mz] = MOON_DIR;
+  const [vx, vy, vz] = VISIBLE_MOON_DIR;
   const w2 = width / 2;
   const h2 = height / 2;
   const focal = cam.focal;
@@ -127,13 +145,26 @@ export function drawSky(buf, cam) {
       let g = lutG[li];
       let b = lutB[li];
 
-      // The moon: a bright disc plus a wide soft halo.
-      const gdot = (dx * mx + dy * my + dz * mz) / len;
-      const glow = moonGlow(gdot);
-      if (glow > 0) {
-        r += 225 * glow;
-        g += 232 * glow;
-        b += 255 * glow;
+      // The one visible moon: a crisp cool-white disc with a soft blue halo,
+      // along VISIBLE_MOON_DIR. The lighting moon (MOON_DIR) is a different,
+      // high direction the opening camera cannot see, so there is no second
+      // disc. A cheap cosine reject keeps the acos off almost every pixel.
+      const gdot = (dx * vx + dy * vy + dz * vz) / len;
+      if (gdot > MOON_HALO_COS) {
+        const ang = Math.acos(gdot);
+        if (ang < MOON_HALO_ANG) {
+          const hf = 1 - ang / MOON_HALO_ANG;
+          const ha = hf * hf;
+          r += 34 * ha;
+          g += 62 * ha;
+          b += 122 * ha;
+          if (ang < MOON_CORE_ANG) {
+            const core = clamp((MOON_CORE_ANG - ang) / MOON_EDGE_ANG + 1, 0, 1);
+            r += (243 - r) * core;
+            g += (249 - g) * core;
+            b += (255 - b) * core;
+          }
+        }
       }
 
       // Stars, fading out towards the horizon so they do not crowd it.
