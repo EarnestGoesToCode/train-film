@@ -26,6 +26,7 @@ import {
   drawTunnelGlow,
   drawHeadlampBeam,
 } from './tunnel.js';
+import { drawSnow } from './snow.js';
 import { FPS, FRAMES } from './film.js';
 
 export const WIDTH = 1280;
@@ -110,12 +111,12 @@ function exposureRamp(buf, t) {
   }
 }
 
-// Draws one frame into buf. opts = { models = true, post = true }: each
-// switches off a group of passes so tests can compare paths. `frame` may be
+// Draws one frame into buf. opts = { models = true, post = true, snow = true }:
+// each switches off a group of passes so tests can compare paths. `frame` may be
 // fractional — the shutter renders each output frame at sub-frame times, so
 // nothing here assumes an integer.
 export function renderLayers(buf, frame, opts = {}) {
-  const { models = true, post = true } = opts;
+  const { models = true, post = true, snow = true } = opts;
 
   // 0. The base, so no pixel is left with alpha 0.
   clear(buf, BASE[0], BASE[1], BASE[2]);
@@ -190,7 +191,14 @@ export function renderLayers(buf, frame, opts = {}) {
     compositeLayer(buf, layer, 2);
   }
 
-  // 5. The exposure ramp, bloom and vignette.
+  // 5. The snow: soft world flakes drawn onto the final buffer before bloom,
+  //    only when the models are on and the lens is outside the carriage. The
+  //    whole pass tapers to nothing as the lens closes on the coach's glass.
+  if (models && snow !== false && !inside) {
+    drawSnow(buf, cam, t);
+  }
+
+  // 6. The exposure ramp, bloom and vignette.
   if (post) {
     exposureRamp(buf, t);
     bloom(buf, { threshold: 215, radius: 24, amount: 0.42 });
@@ -198,7 +206,34 @@ export function renderLayers(buf, frame, opts = {}) {
   }
 }
 
-// The whole frame, everything on.
+// The whole frame, everything on. A 180-degree shutter: the output is the
+// average of two complete instantaneous samples taken at the midpoints of two
+// equal half-frame bins, i.e. at frame - 0.125 and frame + 0.125. Nothing is
+// snapped to an integer, so a fractional frame stays fractional; the two
+// scratch buffers are re-created only when the size changes, and each channel
+// mean is rounded, so the result is deterministic and repeatable even after
+// seeking backwards. Negative sample times are clamped at the film start.
+const SHUTTER_OFFSET = 0.125;
+let shutterA = null;
+let shutterB = null;
+
 export function renderFrame(buf, frame) {
-  renderLayers(buf, frame);
+  const f0 = Math.max(0, frame - SHUTTER_OFFSET);
+  const f1 = Math.max(0, frame + SHUTTER_OFFSET);
+  if (
+    !shutterA ||
+    shutterA.width !== buf.width ||
+    shutterA.height !== buf.height
+  ) {
+    shutterA = createBuffer(buf.width, buf.height);
+    shutterB = createBuffer(buf.width, buf.height);
+  }
+  renderLayers(shutterA, f0);
+  renderLayers(shutterB, f1);
+  const a = shutterA.data;
+  const b = shutterB.data;
+  const d = buf.data;
+  for (let i = 0; i < d.length; i++) {
+    d[i] = Math.round((a[i] + b[i]) / 2);
+  }
 }
