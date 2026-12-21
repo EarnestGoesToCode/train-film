@@ -43,6 +43,10 @@ export const LEDGE_ROCK = [42, 52, 70]; // the tapered underside and front rim
 const CREVICE = [14, 20, 32]; // vertical cracks cut into the dark cliff
 const SEAM = [118, 138, 166]; // fine irregular snow seams in the cliff
 const CONIFER = [16, 26, 30];
+// Talus skirt materials: a lighter slate than the return wall, with thin snow
+// streaks running down the slope.
+const TALUS_SLAB = [88, 104, 128];
+const TALUS_STREAK = [158, 178, 206];
 
 // The visible moon's horizontal azimuth, for the ice reflection. The reflection
 // lies beneath the visible moon, so it follows this direction, not MOON_DIR.
@@ -346,67 +350,61 @@ function cliffReturn() {
     });
   }
   addReturnSpurs(faces, zEnd, topAt);
-  addCornerButtresses(faces, zEnd);
+  addTalusSkirt(faces);
   addFootBank(faces, zEnd);
   return faces;
 }
 
-// A continuous irregular fan of large shaded rock buttresses wrapping the
-// vertical corner where the closing return meets the cliff at (0, 0, zEnd).
-// The fan runs from z=-85 to z=-12 with its feet spread over x=-50..+18 and
-// receding to x<=0 at summits staggered 10..76 m; every sloping face carries a
-// broken diagonal snow cap. It covers the vertical join, ties into the foot
-// bank, and stays clear of the portal: the feet nearest the portal are kept
-// low so the tunnel sightline is never cut. Wound so the outward faces point
-// towards the opening camera.
-function addCornerButtresses(faces, zEnd) {
-  const zA = -85;
-  const zB = -12;
-  const count = 13;
-  for (let k = 0; k < count; k++) {
-    const u = k / (count - 1);
-    const zc = zA + (zB - zA) * u + (vnoise(k * 2.9, 211) - 0.5) * 6;
-    const zw = 8 + 8 * hash2(k, 213);
-    const za = Math.max(zc - zw / 2, zA);
-    const zb = Math.min(zc + zw / 2, zB);
-    // Foot spread over x=-50..+18, staggered so the fan's feet cover the range.
-    const xOut = -50 + 68 * hash2(k, 217);
-    // Summit recedes to x<=0, staggered.
-    const xSum = -1 - 6 * hash2(k, 221);
-    // Height staggered 10..76 m; the feet nearest the portal are kept low so
-    // the tunnel sightline stays clear.
-    const hRaw = 10 + 66 * hash2(k, 219);
-    const portalFade = smoothstep(-34, -12, zc);
-    const h = Math.max(10, hRaw * (1 - 0.6 * portalFade));
-    // Outward sloped face, wound so the normal points towards the camera.
-    faces.push({
-      pts: [
-        [xOut, 0, za],
-        [xSum, h, za],
-        [xSum, h, zb],
-        [xOut, 0, zb],
-      ],
-      colour: RETURN_ROCK,
-    });
-    // Broken diagonal snow cap on the sloping face, a touch proud of it so the
-    // diagonal edge reads; the two ends drop by different amounts.
-    const capOff = 0.14;
-    const capDrop = 2 + 4 * hash2(k, 223);
-    const f1 = 0.7 + 0.6 * hash2(k, 225);
-    const f2 = 0.7 + 0.6 * hash2(k, 227);
-    const d1 = Math.min(capDrop * f1, h);
-    const d2 = Math.min(capDrop * f2, h);
-    const xb1 = xSum + (xOut - xSum) * (d1 / h);
-    const xb2 = xSum + (xOut - xSum) * (d2 / h);
-    faces.push({
-      pts: [
-        [xSum + capOff, h, za],
-        [xSum + capOff, h, zb],
-        [xb2 + capOff, h - d2, zb],
-        [xb1 + capOff, h - d1, za],
-      ],
-      colour: SNOW,
-    });
+// The talus skirt: one continuous, low sloping rock skirt tying the return
+// corner to both walls. A single shared sequence of profiles, each a ground
+// base (x, z) and a wall point (x, z) at height h, runs from the return wall
+// round the corner onto the cliff face. Adjoining profiles are triangulated
+// with shared vertices, so the skirt is one connected surface — not slabs.
+// Wound so every outward face points towards +X or -Z and up, towards the
+// opening camera. Thin snow streaks run down the slope.
+const TALUS_PROFILES = [
+  { base: [-55, -68], wall: [-55, -55], h: 9 },
+  { base: [-30, -70], wall: [-30, -55], h: 15 },
+  { base: [-12, -73], wall: [-12, -55], h: 24 },
+  { base: [4, -70], wall: [-4, -55], h: 32 },
+  { base: [13, -57], wall: [-2, -52], h: 35 },
+  { base: [14, -42], wall: [-2, -42], h: 22 },
+  { base: [10, -29], wall: [-2, -29], h: 13 },
+  { base: [3, -14], wall: [-1, -14], h: 5 },
+];
+
+function addTalusSkirt(faces) {
+  const n = TALUS_PROFILES.length;
+  for (let i = 0; i < n - 1; i++) {
+    const a = TALUS_PROFILES[i];
+    const b = TALUS_PROFILES[i + 1];
+    const B0 = [a.base[0], 0, a.base[1]];
+    const W0 = [a.wall[0], a.h, a.wall[1]];
+    const W1 = [b.wall[0], b.h, b.wall[1]];
+    const B1 = [b.base[0], 0, b.base[1]];
+    // Two triangles wound so the normal points outward (+X or -Z) and up.
+    faces.push({ pts: [B0, W0, W1], colour: TALUS_SLAB });
+    faces.push({ pts: [B0, W1, B1], colour: TALUS_SLAB });
+    // A thin snow streak down the slope, sharing the wall edge so it stays
+    // connected to the skirt; a sortBias keeps it proud of the slate.
+    if (hash2(i, 401) > 0.45) {
+      const f = 0.4 + 0.3 * hash2(i, 409);
+      const P0 = [
+        W0[0] + (B0[0] - W0[0]) * f,
+        W0[1] + (B0[1] - W0[1]) * f,
+        W0[2] + (B0[2] - W0[2]) * f,
+      ];
+      const P1 = [
+        W1[0] + (B1[0] - W1[0]) * f,
+        W1[1] + (B1[1] - W1[1]) * f,
+        W1[2] + (B1[2] - W1[2]) * f,
+      ];
+      faces.push({
+        pts: [W0, W1, P1, P0],
+        colour: TALUS_STREAK,
+        sortBias: 0.7,
+      });
+    }
   }
 }
 
@@ -486,9 +484,9 @@ function addFootBank(faces, zEnd) {
 }
 
 // Exported so the test can inspect the same faces the renderer draws.
-export function cornerButtressFaces(zEnd = -55) {
+export function talusSkirtFaces() {
   const faces = [];
-  addCornerButtresses(faces, zEnd);
+  addTalusSkirt(faces);
   return faces;
 }
 

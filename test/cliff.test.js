@@ -7,12 +7,13 @@ import { createBuffer, clear } from '../src/buffer.js';
 import { renderFrame, WIDTH, HEIGHT } from '../src/scene.js';
 import { cameraAt } from '../src/timeline.js';
 import { drawFaces } from '../src/render3d.js';
+import { faceNormal, faceCentre } from '../src/mesh.js';
 import {
   valleyFaces,
   valleyShade,
   outcropFaces,
   cliffFaceX,
-  cornerButtressFaces,
+  talusSkirtFaces,
   footBankFaces,
   LEDGE_SNOW,
 } from '../src/valley.js';
@@ -53,50 +54,86 @@ test('no outcrop shelf sits across the portal zone |z|<9, y=26..45', () => {
   }
 });
 
-// --- the corner buttress fan and the foot-bank shore (send-back 1) ---
+// --- the talus skirt and the foot-bank shore (send-back 2) ---
 
-test('the corner buttress fan wraps the return corner', () => {
-  const fan = cornerButtressFaces();
-  assert.ok(fan.length > 0, 'no buttress faces were built');
-  // The rock bodies are the faces with feet at y=0; the snow caps ride above.
-  const ramps = fan.filter((f) => f.pts.some(([, y]) => y === 0));
-  assert.ok(ramps.length >= 8, `only ${ramps.length} buttress rock bodies`);
-  let zmin = Infinity;
-  let zmax = -Infinity;
-  let footMin = Infinity;
-  let footMax = -Infinity;
-  const hs = [];
-  for (const f of ramps) {
-    let summitX = -Infinity;
-    for (const [x, y, z] of f.pts) {
-      zmin = Math.min(zmin, z);
-      zmax = Math.max(zmax, z);
-      if (y === 0) {
-        footMin = Math.min(footMin, x);
-        footMax = Math.max(footMax, x);
-      } else {
-        summitX = Math.max(summitX, x);
-        hs.push(y);
-      }
-      // Every rock vertex above the ground recedes to x<=0 at the summit.
-      if (y > 0) {
-        assert.ok(x <= 0, `a buttress summit vertex is at x=${x}`);
+test('the talus skirt is one connected surface, not detached slabs', () => {
+  const skirt = talusSkirtFaces();
+  assert.ok(skirt.length > 0, 'no talus faces were built');
+  // Two faces are linked when they share a vertex; the whole skirt must be one
+  // connected component (the old fan was 13 independent planks).
+  const key = (p) => `${p[0]}|${p[1]}|${p[2]}`;
+  const vertSets = skirt.map((f) => new Set(f.pts.map(key)));
+  const n = skirt.length;
+  const adj = Array.from({ length: n }, () => []);
+  for (let i = 0; i < n; i++) {
+    for (let j = i + 1; j < n; j++) {
+      for (const v of vertSets[i]) {
+        if (vertSets[j].has(v)) {
+          adj[i].push(j);
+          adj[j].push(i);
+          break;
+        }
       }
     }
   }
-  assert.ok(zmin <= -84 && zmax >= -13, `fan z range ${zmin}..${zmax}`);
-  assert.ok(footMin >= -50 && footMax <= 18, `fan feet out of -50..+18: ${footMin}..${footMax}`);
-  assert.ok(footMax - footMin > 40, `fan feet span only ${footMax - footMin} m`);
-  const hmin = Math.min(...hs);
-  const hmax = Math.max(...hs);
-  assert.ok(hmin >= 10 && hmax <= 76, `heights out of 10..76: ${hmin}..${hmax}`);
-  assert.ok(hmax - hmin > 30, `heights span only ${hmax - hmin} m`);
-  const distinct = new Set(hs.map((v) => Math.round(v))).size;
-  assert.ok(distinct > 8, `only ${distinct} distinct heights`);
+  const seen = new Set([0]);
+  const queue = [0];
+  while (queue.length) {
+    const f = queue.shift();
+    for (const g of adj[f]) {
+      if (!seen.has(g)) {
+        seen.add(g);
+        queue.push(g);
+      }
+    }
+  }
+  assert.equal(seen.size, n, `only ${seen.size} of ${n} talus faces are connected`);
 });
 
-test('no buttress or shore vertex sits in the portal zone', () => {
-  for (const f of cornerButtressFaces().concat(footBankFaces())) {
+test('the talus skirt normals point up and outward toward the camera', () => {
+  const skirt = talusSkirtFaces();
+  const cam = cameraAt(284, WIDTH, HEIGHT);
+  for (const f of skirt) {
+    const nrm = faceNormal(f);
+    // Up: the normal has a positive Y component.
+    assert.ok(nrm[1] > 0, `a talus normal points down: ${nrm}`);
+    // Outward: the normal points towards the camera (the visible side), so the
+    // skirt faces +X or -Z rather than into the walls.
+    const c = faceCentre(f);
+    const dot =
+      nrm[0] * (cam.pos[0] - c[0]) +
+      nrm[1] * (cam.pos[1] - c[1]) +
+      nrm[2] * (cam.pos[2] - c[2]);
+    assert.ok(dot > 0, `a talus normal faces away from the camera: ${nrm}`);
+  }
+});
+
+test('the talus skirt stays within its shared profile bounds', () => {
+  const skirt = talusSkirtFaces();
+  let xmin = Infinity;
+  let xmax = -Infinity;
+  let ymin = Infinity;
+  let ymax = -Infinity;
+  let zmin = Infinity;
+  let zmax = -Infinity;
+  for (const f of skirt) {
+    for (const [x, y, z] of f.pts) {
+      xmin = Math.min(xmin, x);
+      xmax = Math.max(xmax, x);
+      ymin = Math.min(ymin, y);
+      ymax = Math.max(ymax, y);
+      zmin = Math.min(zmin, z);
+      zmax = Math.max(zmax, z);
+    }
+  }
+  // The shared profile sequence spans x=-55..+14, z=-73..-14, heights 5..35 m.
+  assert.ok(xmin >= -55 && xmax <= 14, `talus x out of -55..+14: ${xmin}..${xmax}`);
+  assert.ok(ymin >= 0 && ymax <= 35, `talus y out of 0..35: ${ymin}..${ymax}`);
+  assert.ok(zmin >= -73 && zmax <= -14, `talus z out of -73..-14: ${zmin}..${zmax}`);
+});
+
+test('no talus or shore vertex sits in the portal zone', () => {
+  for (const f of talusSkirtFaces().concat(footBankFaces())) {
     for (const [x, y, z] of f.pts) {
       assert.ok(
         !(Math.abs(z) < 9 && y >= 26 && y <= 45),
