@@ -9,6 +9,7 @@
 import { box } from './mesh.js';
 import { coachX } from './timeline.js';
 import { clipX0 } from './train.js';
+import { belongingsFaces } from './belongings.js';
 import { clamp, smoothstep } from './mathutil.js';
 import { mixColor } from './color.js';
 
@@ -695,6 +696,16 @@ export function cabinFaces(t, inside = false) {
 
   // The end door at the +X wall.
   faces.push(...tagged(doorFaces(cx, t), LAYER.FURNITURE));
+
+  // The unattended belongings: rails and hand straps, the coat, the table and
+  // cup, the newspaper and the wet patch by the door. Built only once the
+  // coach has cleared the portal plane — while the coach is still in the first
+  // tunnel every face would be clipped away at x = 0, so there is nothing to
+  // build. Each face carries its own layer and relative bias, so the details
+  // stay on their hosts.
+  if (cx + COACH_LEN / 2 > 0) {
+    faces.push(...tagged(belongingsFaces(cx, t), LAYER.FURNITURE));
+  }
 
   // Clip against the portal plane so nothing is drawn before the coach clears
   // x = 0, and give every face its painter bias: the same relative biases
