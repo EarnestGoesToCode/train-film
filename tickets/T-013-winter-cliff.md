@@ -24,3 +24,6 @@ node render.js --frame 284
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+The ledges are fixed. One issue remains at frame 284: cliffReturn still has a vertical 90-degree corner rooted at (0,0,-55) and addFootBank ends in a separate ruler-straight black line. Wrap a continuous irregular fan of large shaded rock buttresses around this corner: extend from z=-85 to z=-12, x=-50..+18 at base, receding to x<=0 at summit; stagger heights 10–76 m, sloping faces with broken diagonal snow caps. Cover the vertical join and tie into the bank. Replace the separate dark lip with a shore sloping from the bank to y=0 at varying z (±5m). Leave portal clear, don't touch the rest. Test geometry, run suite and commit.
