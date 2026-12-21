@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-016: Keep the player and dashboard local to this Mac
 
