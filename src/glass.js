@@ -1,12 +1,15 @@
 // The glass pass: frost, breath fog and soft moving reflections on the
-// visible window glass, and a transparent crossing effect on the open entry
-// bay. Everything is bounded to the glass's own on-screen region and is
-// skipped entirely when no pane projects, so the pass costs nothing on a
-// frame without glass. Wall-local coordinates keep the detail stable on the
-// swaying coach instead of crawling with the lens. The per-pixel helpers write
-// straight into the layer and take their time-dependent constants already
-// hoisted, so a frame pays for the glass it actually shows. No Node imports;
-// browser-safe. No Math.random.
+// visible window glass, and the crossing effect on the open entry bay: a warm
+// translucent amber light layer that stands in for the lit compartment at a
+// distance and dissolves as the lens closes, with every bay contribution
+// faded to exactly zero by the lens gap ahead of the near plane. Everything is
+// bounded to the glass's own on-screen region and is skipped entirely when no
+// pane projects, so the pass costs nothing on a frame without glass.
+// Wall-local coordinates keep the detail stable on the swaying coach instead
+// of crawling with the lens. The per-pixel helpers write straight into the
+// layer and take their time-dependent constants already hoisted, so a frame
+// pays for the glass it actually shows. No Node imports; browser-safe. No
+// Math.random.
 
 import { project } from './camera.js';
 import { smoothstep, mix } from './mathutil.js';
@@ -21,9 +24,29 @@ const BAY_W = 1.48;
 const BAY_H = 1.28;
 const BAY_Y = 34.4;
 const HALF_W = 1.6;
-// The bay overlay is an outside-only effect that only matters once the lens is
-// closing on the coach; before this it is skipped entirely.
-const BAY_T0 = 18;
+
+// The lens gap is the metres from the lens to the opening plane, positive
+// while the lens is outside. Every bay contribution fades with it: the fade
+// starts at 0.85 m and is exactly zero at 0.18 m, ahead of the 0.1 m near
+// plane, so the near clipping can never remove a layer that is still lit.
+const CLOSE_D0 = 0.18;
+const CLOSE_D1 = 0.85;
+
+// The warm translucent amber light layer across the aperture: it ramps in as
+// the coach emerges from the portal (its centre clears x = 0 at 7.6 s) and
+// dissolves as the lens closes from 4.5 m to 1.6 m, revealing the
+// world-space interior behind it. No cut, no geometry switch, no full-screen
+// fade — the layer simply stops standing in for the compartment.
+const AMBER_IN0 = 7.6;
+const AMBER_IN1 = 12;
+const AMBER_D0 = 1.6;
+const AMBER_D1 = 4.5;
+const AMBER_A = 0.58;
+
+// The corner ice fades out beyond this lens distance to its glass, so fine
+// detail never crawls on a far pane.
+const FERN_D0 = 6;
+const FERN_D1 = 14;
 
 // The tunnel beat: the moving exterior light stops at 28 s and the centre of
 // the glass is near black by 28.7 s.
@@ -65,9 +88,11 @@ function quadFrame(c0, c1, c3) {
 }
 
 // The wall-local (u, v) of the screen pixel (sx, sy) on the quad's plane, or
-// null when the pixel is not on the glass. The ray direction is built inline
-// (unnormalised is fine: the intersection point is the same) so the per-pixel
-// path allocates nothing but the returned pair.
+// null when the pixel is not on the glass. The pair is written into one shared
+// scratch array — the whole pass reuses it, so no pixel allocates — and the ray
+// direction is built inline (unnormalised is fine: the intersection point is
+// the same).
+const UV = [0, 0];
 function quadUV(cam, q, sx, sy) {
   const ax = sx - cam.width / 2;
   const ay = cam.height / 2 - sy;
@@ -88,7 +113,44 @@ function quadUV(cam, q, sx, sy) {
   const u = (rx * q.bu[0] + ry * q.bu[1] + rz * q.bu[2]) / q.bu2;
   const v = (rx * q.bv[0] + ry * q.bv[1] + rz * q.bv[2]) / q.bv2;
   if (u < 0 || u > 1 || v < 0 || v > 1) return null;
-  return [u, v];
+  UV[0] = u;
+  UV[1] = v;
+  return UV;
+}
+
+// --- the corner ice ---
+// Fine broken branching fernlike ice growing in from two opposite corners of
+// the glass, anchored to the wall-local UVs so it rides the swaying pane
+// instead of crawling with the lens. Two sheared ridged value noises give two
+// families of crest lines; their union is the branching vein network, a coarse
+// third noise breaks it into shards, and the reach dies out a third of the way
+// in so the centres stay clear. A pixel outside both corners' reach pays one
+// squared-distance compare and nothing else.
+const FERN_REACH = 0.34;
+const FERN_FREQ = 14;
+const FERN_CORNERS = [
+  [0, 0],
+  [1, 1],
+];
+
+function fernIce(u, v) {
+  let sum = 0;
+  for (let i = 0; i < 2; i++) {
+    const du = u - FERN_CORNERS[i][0];
+    const dv = v - FERN_CORNERS[i][1];
+    const d2 = du * du + dv * dv;
+    if (d2 > FERN_REACH * FERN_REACH) continue;
+    const pu = du * FERN_FREQ;
+    const pv = dv * FERN_FREQ;
+    const r1 = 1 - Math.abs(2 * vnoise(pu + 3.1, pv + 7.7) - 1);
+    const r2 = 1 - Math.abs(2 * vnoise(pu * 0.83 + 9.2, pv * 1.21 + 4.3) - 1);
+    // The union of the two crest families: thin branching veins, not blobs.
+    const vein = smoothstep(0.75, 0.95, Math.max(r1, r2));
+    if (vein <= 0) continue;
+    const brk = smoothstep(0.25, 0.5, vnoise(pu * 0.35 + 5.5, pv * 0.35 + 1.4));
+    sum += vein * brk * (1 - smoothstep(0, FERN_REACH, Math.sqrt(d2)));
+  }
+  return sum;
 }
 
 // --- the pane glass ---
@@ -126,6 +188,17 @@ function shadePane(d, i4, u, v, k) {
     r += (206 - r) * a;
     g += (214 - g) * a;
     b += (222 - b) * a;
+  }
+  // The corner ice: fine white-blue ferns at two opposite corners, centres
+  // clear, faded with the lens distance to this pane.
+  if (k.fern > 0) {
+    const fern = fernIce(u, v);
+    if (fern > 0) {
+      const a = 0.45 * fern * k.fern;
+      r += (210 - r) * a;
+      g += (230 - g) * a;
+      b += (244 - b) * a;
+    }
   }
   // The rushing silhouettes of the cold exterior, gone with the light at 28 s.
   if (k.silAmt > 0) {
@@ -165,6 +238,9 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     rim: mix(RIM_MIN, RIM_MAX, smoothstep(14, 29, t)),
     condGrow: smoothstep(15, 24, t),
     silAmt: 1 - smoothstep(T_STOP, T_DARK, t),
+    // Rewritten per face below: the corner ice on that pane fades with the
+    // lens distance to it.
+    fern: 1,
   };
   const d = layer.data;
   const w = cam.width;
@@ -179,6 +255,11 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     if (pts.length < 4) continue;
     const q = quadFrame(pts[0], pts[1], pts[3]);
     if (!q) continue;
+    // The corner ice on this pane fades with the lens distance to it.
+    const mx = (pts[0][0] + pts[2][0]) / 2 - cam.pos[0];
+    const my = (pts[0][1] + pts[2][1]) / 2 - cam.pos[1];
+    const mz = (pts[0][2] + pts[2][2]) / 2 - cam.pos[2];
+    k.fern = 1 - smoothstep(FERN_D0, FERN_D1, Math.sqrt(mx * mx + my * my + mz * mz));
     // Project the pane's corners; a pane with a corner behind the lens is out.
     let minX = Infinity;
     let maxX = -Infinity;
@@ -220,11 +301,14 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
 
 // --- the open bay ---
 // The selected opening has no pane geometry, so from outside the lens the
-// glass is projected over the view through the aperture: a transparent
-// reflection and an amber inner glow, frost around the exact edges and a soft
-// fog patch. The reflection fades to zero across the last 0.55 m of the
-// crossing. Wall-local (u, v) again, so the frost follows the swayed frame.
-// `k` carries the time-dependent constants hoisted once per frame.
+// glass is projected over the view through the aperture: a warm translucent
+// amber light layer that stands in for the lit compartment at a distance, a
+// transparent reflection and an amber inner glow, frost around the exact
+// edges, a soft fog patch and fine corner ice. Every contribution carries
+// `k.close`, which fades the whole layer to exactly zero by the lens gap at
+// 0.18 m — ahead of the near plane — so the crossing never loses a layer
+// that is still lit. Wall-local (u, v) again, so the frost follows the swayed
+// frame. `k` carries the time-dependent constants hoisted once per frame.
 function shadeBay(d, i4, u, v, k) {
   let r = d[i4];
   let g = d[i4 + 1];
@@ -235,17 +319,26 @@ function shadeBay(d, i4, u, v, k) {
   if (band > 0) {
     const grain = vnoise(u * 12.1 + 4.4, v * 12.1 + 2.2);
     const frost = band * (0.35 + 0.65 * grain);
-    const a = 0.45 * frost;
+    const a = 0.45 * frost * k.close;
     r += (224 - r) * a;
     g += (231 - g) * a;
     b += (238 - b) * a;
+  }
+  // The warm translucent amber light layer: the lit compartment read from
+  // outside, across the aperture only. It matches the other windows at a
+  // distance and dissolves as the lens closes, revealing the interior.
+  if (k.amber > 0) {
+    const a = AMBER_A * k.amber * k.close;
+    r += (255 - r) * a;
+    g += (178 - g) * a;
+    b += (70 - b) * a;
   }
   // The amber inner glow: the warm compartment bleeding out through the glass,
   // strongest towards the middle of the aperture.
   if (k.glowAmt > 0) {
     const glow = smoothstep(0.0, 0.5, edge) * k.glowAmt;
     if (glow > 0) {
-      const a = 0.13 * glow;
+      const a = 0.13 * glow * k.close;
       r += (255 - r) * a;
       g += (178 - g) * a;
       b += (70 - b) * a;
@@ -258,7 +351,7 @@ function shadeBay(d, i4, u, v, k) {
     const fv = v - 0.42;
     const fog = smoothstep(0.34, 0.02, fu * fu + fv * fv);
     if (fog > 0) {
-      const a = 0.1 * fog * k.fogAmt;
+      const a = 0.1 * fog * k.fogAmt * k.close;
       r += (214 - r) * a;
       g += (214 - g) * a;
       b += (210 - b) * a;
@@ -269,10 +362,21 @@ function shadeBay(d, i4, u, v, k) {
     const diag = (u + v) * 0.5;
     const refl = Math.max(0, 1 - Math.abs(diag - 0.5) * 4.5);
     if (refl > 0) {
-      const a = refl * k.fade * 0.16;
+      const a = refl * k.fade * 0.16 * k.close;
       r += (235 - r) * a;
       g += (225 - g) * a;
       b += (205 - b) * a;
+    }
+  }
+  // The corner ice: fine broken branching ferns at two opposite corners,
+  // centres clear, gone with the whole layer at the gap.
+  if (k.fern > 0) {
+    const fern = fernIce(u, v);
+    if (fern > 0) {
+      const a = 0.45 * fern * k.fern * k.close;
+      r += (210 - r) * a;
+      g += (230 - g) * a;
+      b += (244 - b) * a;
     }
   }
   d[i4] = r;
@@ -281,8 +385,13 @@ function shadeBay(d, i4, u, v, k) {
 }
 
 function drawBayGlass(layer, cam, t, cx) {
-  // Skip the bay entirely before the lens is closing on the coach.
-  if (t < BAY_T0) return;
+  // The lens gap to the opening plane: positive while the lens is outside.
+  const gap = -HALF_W - cam.pos[2];
+  // Every contribution carries this fade, which is exactly zero by the gap
+  // where the near plane would otherwise cut the corners away in one step;
+  // past the gap there is nothing left to draw and the pass costs nothing.
+  const close = smoothstep(CLOSE_D0, CLOSE_D1, gap);
+  if (close <= 0) return;
   const s = coachSway(cx, t);
   const x0 = cx - BAY_W / 2;
   const x1 = cx + BAY_W / 2;
@@ -290,13 +399,17 @@ function drawBayGlass(layer, cam, t, cx) {
   const y1 = BAY_Y + BAY_H / 2;
   const z = -HALF_W;
   // The reflection is gone once the lens has covered the last 0.55 m of the
-  // crossing; smoothstep, so nothing pops.
+  // crossing; the amber light layer stands in for the compartment until the
+  // lens is 1.6 m out; smoothsteps throughout, so nothing pops.
   const k = {
     t,
     rim: mix(RIM_MIN, RIM_MAX * 0.8, smoothstep(14, 29, t)),
     glowAmt: smoothstep(20, 24, t),
     fogAmt: smoothstep(18, 23, t),
     fade: 1 - smoothstep(-2.15, -1.6, cam.pos[2]),
+    amber: smoothstep(AMBER_IN0, AMBER_IN1, t) * smoothstep(AMBER_D0, AMBER_D1, gap),
+    fern: 1 - smoothstep(FERN_D0, FERN_D1, gap),
+    close,
   };
   const corners = [
     [x0, y0, z],
