@@ -26,3 +26,6 @@ node render.js --frame 1740
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+Frame 1740 is dominated by two featureless flat olive seat backs, about 160x170 px each at 640. Detail the visible -X back face of each seat. Add an inset upholstered panel in desaturated deep turquoise with 0.02 m piping, a stitched dark lower magazine pocket, 3–5 narrow seams and a thin brass grab bar across the top with two end mounts. Add a darker outer frame and lighter inner panel with >=18 levels luminance difference. Ensure the upholstery reads blue-green in rendered pixels (blue > red, green > red by ~25). Preserve the existing test sample on the seat. Make the aisle edges visible by fixing the seat shadow rectangles that cover the gold lines. Test adjacent frames as before and commit. Limit to cabin detail, no redesign.
