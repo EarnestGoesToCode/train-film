@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-010: Frost, breath fog and a transparent window crossing
 
