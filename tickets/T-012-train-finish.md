@@ -25,3 +25,6 @@ node render.js --frame 1136
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+At 1042 a 2 m open air gap separates engine and coach: connectorFaces(cx+10,nx-20,35.2) is a floating roof. Run concertina from y=32.9 to y=35.2 with top closure no higher than engine roof and a coupler bar at y=32.6 bridging under it. At 1136 every bay repeats identical seats (seed is constant within coach); pass a stable distinct seed per k and coach, and increase bias for the missing narrow mullion and trim so they remain visible at oblique angles (e.g. 0.6 m more than amber). Add checks for gap closure and real per-bay variation. Keep existing amber visibility tests. Commit when green.
