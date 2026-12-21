@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-015: Keep the headlight luminous without washing out the bridge
 
