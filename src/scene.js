@@ -62,6 +62,32 @@ function moonShadeFor(shade) {
   return moonShade;
 }
 
+// The train's own cold enamel shade: the moon's key over a near-white fill,
+// so the midnight blue body reads its true colour on the near wall of every
+// coach — selected coach included, never warm from the cabin volume. Built
+// once, like the moon shade.
+let trainEnv = null;
+let trainShade = null;
+function trainShadeFor(shade) {
+  if (shade !== trainEnv) {
+    trainEnv = shade;
+    trainShade = makeShade(
+      Object.freeze({
+        sunDir: shade.sunDir,
+        sunColour: [150, 170, 210],
+        sunStrength: 0.15,
+        skyTop: [250, 252, 255],
+        seaBounce: [238, 242, 247],
+        haze: [18, 26, 46],
+        hazeDensity: 0.001,
+        lights: {},
+        points: [],
+      }),
+    );
+  }
+  return trainShade;
+}
+
 const WARM_ENV = Object.freeze({
   sunDir: [0, 1, 0],
   sunColour: [255, 214, 160],
@@ -80,14 +106,18 @@ function warmShadeFor() {
 }
 
 // The shade for one frame. Emissive and night faces give their colour straight
-// (they are lights or dark glass); faces inside the cabin volume — tagged or
-// not — get the warm interior light; everything else gets the cold moon shade.
+// (they are lights or dark glass); train faces, tagged `exterior`, get the one
+// cold enamel shade whatever their position; faces inside the cabin volume —
+// tagged or not — get the warm interior light; everything else gets the cold
+// moon shade.
 function shadeFor(env, t) {
   const moon = moonShadeFor(env.shade);
+  const train = trainShadeFor(env.shade);
   const warm = warmShadeFor();
   const cx = coachX(t);
   return function shade(face, normal, centre, depth) {
     if (face.emissive || face.night) return face.colour;
+    if (face.exterior) return train(face, normal, centre, depth);
     const inside =
       centre[0] >= cx - 10.2 && centre[0] <= cx + 10.2 &&
       centre[1] >= 32.9 && centre[1] <= 35.9 &&

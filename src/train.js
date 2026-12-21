@@ -4,23 +4,22 @@
 // first coach is centred at coachX(t); both come from timeline.js so the
 // train, the cabin and the camera all share one world.
 //
+// The -Z (near) wall of every coach and of the engine is split by bay into
+// short segments, so the painter's sort can never let a long adjacent face
+// paint over a nearer window; the window frames, gaskets, beads, glints and
+// sills carry small sort biases that put them in front of their own backing.
+// Every face is tagged `exterior`, so the scene shades the whole train with
+// the one cold enamel shade, selected coach included.
+//
 // The train is clipped at the portal plane x = 0: before the nose reaches it
 // (t < 6) nothing of the train is visible, and after that only the part that
 // has come out is drawn. No Node imports; browser-safe. No Math.random.
 
 import { box } from './mesh.js';
 import { noseX, coachX } from './timeline.js';
+import { hash2 } from './color.js';
 
-// Materials, blocked in for now; detailed dressing is a later ticket.
-const BODY = [44, 60, 82]; // dark steel blue
-const ROOF = [186, 196, 212]; // snowy, bevelled roof
-const SILL = [22, 26, 36]; // dark sill
-const BOGEY = [30, 32, 40]; // wheel bogies
-const STRIPE = [116, 138, 168]; // slim stripe
-const AMBER = [255, 178, 70]; // lit window bays (emissive)
-const LAMP = [255, 244, 214]; // the bright headlamp (emissive)
-const PANE = [150, 190, 220]; // cab panes
-
+// --- the one set of numbers (unchanged: timeline, bays, dimensions) ---
 const HALF_W = 1.6; // half the 3.2 m width
 const FLOOR = 33; // interior floor
 const CEIL = 35.85; // interior ceiling
@@ -31,6 +30,61 @@ const BAY_PITCH = 2; // nine bays at 2 m pitch, centred on local x = 0
 const BAY_W = 1.48; // clear width of the opening / bay
 const BAY_H = 1.28; // clear height
 const BAY_Y = 34.4; // centre height of the bays and the opening
+
+// --- materials: midnight blue enamel, snow roof, brass and gasket ---
+const BODY = [31, 54, 79]; // midnight blue enamel
+const ROOF = [186, 196, 212]; // snowy roof
+const SNOW = [214, 226, 244]; // snow bevel on the roof shoulder
+const SILL = [22, 26, 36]; // dark sill
+const BOGEY = [30, 32, 40]; // wheel bogies
+const AMBER = [255, 178, 70]; // lit window bays (emissive)
+const AMBER_TOP = [222, 148, 60]; // gradient-like lighting, top of a bay
+const AMBER_BOT = [243, 172, 72]; // gradient-like lighting, bottom of a bay
+const SHADE_TOP = [96, 62, 34]; // inner shade at the top of a bay
+const DIV_C = [72, 48, 28]; // narrow vertical divider
+const SIL_A = [64, 42, 26]; // curtain / seat-back silhouette A
+const SIL_B = [88, 60, 34]; // curtain / seat-back silhouette B
+const GASKET = [14, 16, 24]; // stepped dark gasket, outer step
+const GASKET2 = [28, 32, 44]; // stepped dark gasket, inner step
+const FRAME = [92, 102, 122]; // metal outer frame
+const BRASS = [196, 152, 74]; // narrow brass inner bead
+const GLINT = [168, 208, 240]; // icy blue top glint
+const CREAM = [232, 222, 196]; // cream pinstripe / lightning stripe
+const GOLD = [208, 166, 84]; // gold pinstripe
+const SEAM = [18, 26, 44]; // inset panel seam
+const CONNECT_A = [13, 15, 21]; // concertina connector, dark pleat
+const CONNECT_B = [27, 30, 40]; // concertina connector, lit pleat
+const FLANGE = [20, 22, 28]; // wheel flange disc
+const WHEEL = [56, 62, 76]; // wheel tyre disc
+const HUB = [104, 112, 130]; // wheel hub disc
+const SPRING_A = [62, 66, 78]; // undercarriage spring coil
+const SPRING_B = [38, 42, 52]; // undercarriage spring coil
+const VENT = [16, 22, 34]; // louvred engine vent slat
+const RAIL = [148, 158, 178]; // handrail
+const CAB_GLASS = [255, 190, 110]; // warm side cab glazing (emissive)
+const CAB_DASH = [255, 170, 90]; // warm cab dash glow (emissive)
+const PANE = [150, 190, 220]; // cab panes
+const LAMP = [255, 244, 214]; // the bright headlamp (emissive)
+
+// --- sort biases (metres): small, enough to put an overlay in front of the
+// backing it sits on, never enough to leap over a genuinely nearer part ---
+const B = {
+  gasket: 0.02,
+  amber: 0.03,
+  grad: 0.035,
+  shadeTop: 0.045,
+  div: 0.05,
+  sil: 0.055,
+  frame: 0.05,
+  bead: 0.065,
+  glint: 0.07,
+  sill: 0.06,
+  stripe: 0.03,
+  seam: 0.02,
+  wheel: 0.03,
+  spring: 0.02,
+  detail: 0.02,
+};
 
 // Sutherland-Hodgman clip of a convex face against the half-plane x >= 0.
 // Returns the clipped points, or null when the face is entirely at x < 0.
@@ -52,52 +106,272 @@ export function clipX0(pts) {
   return out.length >= 3 ? out : null;
 }
 
-// The nine window bays of a coach, as amber quads on the -Z and +Z walls at
-// the given z, each `w` wide and `h` tall, centred on BAY_Y. `skip` is the
-// local x of a bay to leave out (the opening); it may be null.
-function bays(cx, z, facing, skip) {
+// --- small quad builders, all wound so faceNormal points outwards ---
+
+// A quad at fixed z, facing -Z (the near side).
+function quadZ(x0, x1, y0, y1, z, colour, bias = 0) {
+  return { pts: [[x1, y0, z], [x0, y0, z], [x0, y1, z], [x1, y1, z]], colour, sortBias: bias };
+}
+
+// A quad at fixed z, facing +Z (the far side).
+function quadZp(x0, x1, y0, y1, z, colour, bias = 0) {
+  return { pts: [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], colour, sortBias: bias };
+}
+
+// The four end caps of a box-sized rectangle in x/y, wound per direction.
+function endCaps(x0, x1, y0, y1, z0, z1, colour) {
+  return [
+    { pts: [[x1, y0, z0], [x1, y1, z0], [x1, y1, z1], [x1, y0, z1]], colour }, // +x
+    { pts: [[x0, y0, z1], [x0, y1, z1], [x0, y1, z0], [x0, y0, z0]], colour }, // -x
+  ];
+}
+
+// A horizontal ring of four quads forming a band `d` metres outside the
+// rectangle x0..x1 / y0..y1, at fixed z, facing -Z. Used for the stepped
+// gasket, the metal frame and the brass bead around a window.
+function bandZ(x0, x1, y0, y1, d, z, colour, bias) {
+  return [
+    quadZ(x0 - d, x1 + d, y1, y1 + d, z, colour, bias),
+    quadZ(x0 - d, x1 + d, y0 - d, y0, z, colour, bias),
+    quadZ(x0 - d, x0, y0 - d, y1 + d, z, colour, bias),
+    quadZ(x1, x1 + d, y0 - d, y1 + d, z, colour, bias),
+  ];
+}
+
+// A flat n-gon disc at fixed z, facing -Z, centred on (cx, cy): the circular
+// flanged wheel profile. Points run clockwise so the normal points -Z.
+function discZ(cx, cy, r, n, z, colour, bias) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n;
+    pts.push([cx + r * Math.cos(a), cy + r * Math.sin(a), z]);
+  }
+  pts.reverse();
+  return { pts, colour, sortBias: bias };
+}
+
+// The sloped snowy bevel along one roof shoulder, one segment, facing up and
+// outwards. `s` is -1 for the -Z side, +1 for the +Z side.
+function bevelZ(xa, xb, s, colour, bias) {
+  const y0 = CEIL - 0.02;
+  const y1 = CEIL + 0.16;
+  const z0 = s * HALF_W;
+  const z1 = s * 1.34;
+  const pts = s < 0
+    ? [[xa, y0, z0], [xb, y0, z0], [xb, y1, z1], [xa, y1, z1]]
+    : [[xa, y0, z0], [xa, y1, z1], [xb, y1, z1], [xb, y0, z0]];
+  return { pts, colour, sortBias: bias };
+}
+
+// --- the window bay ---
+// One bay of a coach at local centre lx, on the near (-Z) wall at z. `open`
+// is the selected opening: it gets the full frame but no amber and no
+// interior dressing, and the clear aperture BAY_W x BAY_H stays untouched.
+// The amber bays carry gradient-like bands, an inner shade at the top, a
+// narrow off-centre divider and varied curtains / seat-back silhouettes
+// along the lower edge; every variant is a pure hash, so it is stable.
+function bayFaces(lx, z, open, seed) {
   const faces = [];
-  for (let k = -4; k <= 4; k++) {
-    const lx = k * BAY_PITCH;
-    if (lx === skip) continue;
-    const x0 = cx + lx - BAY_W / 2;
-    const x1 = cx + lx + BAY_W / 2;
-    const y0 = BAY_Y - BAY_H / 2;
-    const y1 = BAY_Y + BAY_H / 2;
-    // Wound so the normal points along `facing` (the outward direction):
-    // the -Z wall's bays face -Z, the +Z wall's bays face +Z.
-    const pts =
-      facing < 0
-        ? [[x1, y0, z], [x0, y0, z], [x0, y1, z], [x1, y1, z]]
-        : [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]];
-    faces.push({ pts, colour: AMBER, emissive: true });
+  const x0 = lx - BAY_W / 2;
+  const x1 = lx + BAY_W / 2;
+  const y0 = BAY_Y - BAY_H / 2;
+  const y1 = BAY_Y + BAY_H / 2;
+  if (!open) {
+    // The amber rectangle, then the gradient-like bands over it.
+    faces.push(quadZ(x0, x1, y0, y1, z, AMBER, B.amber));
+    faces.push(quadZ(x0, x1, y1 - 0.34, y1, z, AMBER_TOP, B.grad));
+    faces.push(quadZ(x0, x1, y0, y0 + 0.22, z, AMBER_BOT, B.grad));
+    // The inner shade at the top.
+    faces.push(quadZ(x0, x1, y1 - 0.14, y1, z, SHADE_TOP, B.shadeTop));
+    // The narrow vertical divider, off centre so the warm centre stays clear.
+    faces.push(quadZ(lx - 0.39, lx - 0.34, y0, y1, z, DIV_C, B.div));
+    // Varied curtains or seat-back silhouettes along the lower edge.
+    for (let i = 0; i < 2; i++) {
+      const h = 0.2 + 0.22 * hash2(seed * 31 + 7, i * 13 + 3);
+      const wa = 0.16 + 0.3 * hash2(seed * 17 + 1, i * 7 + 5);
+      const xa = x0 + 0.08 + (x1 - x0 - 0.16 - wa) * hash2(seed * 11 + 5, i * 3 + 11);
+      faces.push(
+        quadZ(xa, xa + wa, y0, y0 + h, z, i === 0 ? SIL_A : SIL_B, B.sil),
+      );
+    }
+  }
+  // The frame group, on every bay and on the opening alike.
+  faces.push(...bandZ(x0, x1, y0, y1, 0.18, z, GASKET, B.gasket));
+  faces.push(...bandZ(x0, x1, y0, y1, 0.1, z, GASKET2, B.gasket));
+  faces.push(...bandZ(x0, x1, y0, y1, 0.1, z, FRAME, B.frame));
+  faces.push(...bandZ(x0, x1, y0, y1, 0.025, z, BRASS, B.bead));
+  // The icy blue glint along the top of the frame.
+  faces.push(quadZ(x0 - 0.09, x1 + 0.09, y1 + 0.03, y1 + 0.07, z, GLINT, B.glint));
+  // The projecting sill: a front face and a bottom face, proud of the wall.
+  const zs = z - 0.1;
+  faces.push(quadZ(x0 - 0.18, x1 + 0.18, y0 - 0.14, y0 + 0.02, zs, SILL, B.sill));
+  faces.push({
+    pts: [[x0 - 0.18, y0 - 0.14, zs], [x1 + 0.18, y0 - 0.14, zs], [x1 + 0.18, y0 - 0.12, z], [x0 - 0.18, y0 - 0.12, z]],
+    colour: SILL,
+    sortBias: B.sill,
+  });
+  return faces;
+}
+
+// --- the -Z wall, split by bay ---
+// The wall is split into one segment per bay plus a short end each side, so
+// no wall face is long enough to paint over a nearer window and every window
+// sits at the centre of its own segment; the windows, frames and trim sit in
+// front of their own segment on sort bias. The only hole is the selected
+// opening: its segment is split into the bands below, above and beside the
+// aperture, and the clear aperture BAY_W x BAY_H stays untouched.
+// The spans are shared by the wall, the pinstripes and the roof bevels, so
+// every overlay is aligned with the backing it was built on.
+function wallSpans(cx) {
+  const spans = [[cx - 10, cx - 9]];
+  for (let k = -4; k <= 4; k++) spans.push([cx + 2 * k - 1, cx + 2 * k + 1]);
+  spans.push([cx + 9, cx + 10]);
+  return spans;
+}
+
+function nearWallFaces(cx, open) {
+  const faces = [];
+  const z = -HALF_W;
+  for (const [xa, xb] of wallSpans(cx)) {
+    if (open && xa === cx - 1) {
+      const ox0 = cx - BAY_W / 2;
+      const ox1 = cx + BAY_W / 2;
+      faces.push(quadZ(xa, ox0, FLOOR, CEIL, z, BODY));
+      faces.push(quadZ(ox1, xb, FLOOR, CEIL, z, BODY));
+      faces.push(quadZ(ox0, ox1, FLOOR, BAY_Y - BAY_H / 2, z, BODY));
+      faces.push(quadZ(ox0, ox1, BAY_Y + BAY_H / 2, CEIL, z, BODY));
+    } else {
+      faces.push(quadZ(xa, xb, FLOOR, CEIL, z, BODY));
+    }
   }
   return faces;
 }
 
-// One bogie: a dark box under the body, centred on x = cx.
-function bogie(cx) {
-  return box([cx - 1.6, 32, -1.2], [cx + 1.6, FLOOR, 1.2], BOGEY);
+// The paired cream/gold pinstripes below the windows and the inset panel
+// seams, both split on the wall spans so a long trim never overpaints a
+// nearer part.
+function trimFaces(cx) {
+  const faces = [];
+  const z = -HALF_W - 0.012;
+  for (const [xa, xb] of wallSpans(cx)) {
+    faces.push(quadZ(xa, xb, 33.28, 33.36, z, CREAM, B.stripe));
+    faces.push(quadZ(xa, xb, 33.18, 33.24, z, GOLD, B.stripe));
+  }
+  for (let k = -4; k <= 4; k++) {
+    const xs = cx + 2 * k + 1;
+    faces.push(quadZ(xs - 0.015, xs + 0.015, FLOOR + 0.3, CEIL - 0.3, -HALF_W - 0.006, SEAM, 0.1));
+  }
+  return faces;
 }
 
-// The locomotive, nose at nx. A dark steel blue body with a raised, rounded
-// cab at the front, paired cab panes, a bright lamp and wheel bogies.
+// --- the running gear ---
+// One bogie: a dark box, circular flanged wheel discs on the near side and
+// dimensional spring coils between the wheels and the sill.
+function bogieFaces(cx) {
+  const faces = box([cx - 1.6, 32, -1.2], [cx + 1.6, FLOOR, 1.2], BOGEY);
+  for (const wx of [cx - 1.05, cx + 1.05]) {
+    faces.push(discZ(wx, 32.32, 0.46, 10, -1.26, FLANGE, B.wheel));
+    faces.push(discZ(wx, 32.32, 0.4, 10, -1.27, WHEEL, B.wheel + 0.01));
+    faces.push(discZ(wx, 32.32, 0.15, 6, -1.28, HUB, B.wheel + 0.02));
+    for (let i = 0; i < 3; i++) {
+      faces.push(
+        quadZ(wx - 0.16, wx + 0.16, 32.35 + i * 0.06, 32.39 + i * 0.06, -1.24,
+          i % 2 === 0 ? SPRING_A : SPRING_B, B.spring),
+      );
+    }
+  }
+  return faces;
+}
+
+// --- the coaches ---
+// A coach centred on cx. `isFirst` gets the -Z wall built as segments around
+// the opening at local x = 0 instead of a solid wall, so the camera can pass
+// through; the rest is the same shell as any coach. Both ends are closed with
+// body-coloured caps so no coach reads open from outside.
+function coachFaces(cx, isFirst, seed) {
+  const faces = [];
+  const x0 = cx - COACH_LEN / 2;
+  const x1 = cx + COACH_LEN / 2;
+  // The closed ends.
+  faces.push(...endCaps(x0, x1, FLOOR, CEIL, -HALF_W, HALF_W, BODY));
+  // The far (+Z) wall, one quad: it is culled from the near side always.
+  faces.push(quadZp(x0, x1, FLOOR, CEIL, HALF_W, BODY));
+  // The near (-Z) wall, split by bay, then the nine bays with their frames.
+  faces.push(...nearWallFaces(cx, isFirst));
+  for (let k = -4; k <= 4; k++) {
+    faces.push(...bayFaces(cx + 2 * k, -HALF_W, isFirst && k === 0, seed));
+  }
+  // The trim, the roof, the shoulder bevels and the sill (also segmented, so
+  // no long face can paint over a nearer trim piece).
+  faces.push(...trimFaces(cx));
+  faces.push(...box([x0, CEIL, -1.35], [x1, CEIL + 0.5, 1.35], ROOF));
+  for (const [xa, xb] of wallSpans(cx)) {
+    faces.push(bevelZ(xa, xb, -1, SNOW, B.seam));
+  }
+  for (let k = 0; k < 10; k++) {
+    faces.push(quadZ(x0 + 2 * k, x0 + 2 * k + 2, 32.4, FLOOR, -HALF_W, SILL));
+  }
+  faces.push(...bogieFaces(cx - 6.5));
+  faces.push(...bogieFaces(cx + 6.5));
+  return faces;
+}
+
+// --- the couplers ---
+// Dark concertina connectors between the cars: six alternating pleats across
+// the gap from y0 up, plus a dark plug that closes the roof slot. `y0` is the
+// lower roofline of the two cars (FLOOR between coaches, the engine deck at
+// the engine gap).
+function connectorFaces(xa, xb, y0) {
+  const faces = [];
+  const n = 6;
+  const w = (xb - xa) / n;
+  for (let i = 0; i < n; i++) {
+    const x0 = xa + i * w;
+    faces.push(
+      quadZ(x0, x0 + w, y0, CEIL, i % 2 === 0 ? -1.5 : -1.42,
+        i % 2 === 0 ? CONNECT_A : CONNECT_B, 0.01),
+    );
+  }
+  faces.push(...box([xa, y0, -1.3], [xb, CEIL + 0.5, 1.3], CONNECT_A));
+  return faces;
+}
+
+// --- the locomotive ---
+// The 20 m engine: midnight blue enamel body with the -Z side split by
+// metre, a raised cab with side glazing and a warm dash, repeated louvred
+// vents, a cream lightning stripe, access panels, handrails, wheel detail
+// and a closed nose. No open ends, no flat black mass.
 function engineFaces(nx) {
   const faces = [];
-  // Main body.
-  faces.push(...box([nx - COACH_LEN, FLOOR, -HALF_W], [nx, 35.2, HALF_W], BODY));
-  // Raised cab at the front; the windscreen rakes back 0.4 m from the sill
-  // line to the roof line, so the cab front is a slope, not a wall.
-  faces.push(...box([nx - 8, 35.2, -1.4], [nx - 0.8, 36.1, 1.4], BODY));
+  const x0 = nx - COACH_LEN;
+  const x1 = nx;
+  // The body: top, far side and ends as quads; the near side in 2 m segments.
+  faces.push({
+    pts: [[x0, 35.2, -HALF_W], [x0, 35.2, HALF_W], [x1, 35.2, HALF_W], [x1, 35.2, -HALF_W]],
+    colour: BODY,
+  });
+  faces.push(quadZp(x0, x1, FLOOR, 35.2, HALF_W, BODY));
+  faces.push(...endCaps(x0, x1, FLOOR, 35.2, -HALF_W, HALF_W, BODY));
+  for (let k = 0; k < 10; k++) {
+    faces.push(quadZ(x0 + 2 * k, x0 + 2 * k + 2, FLOOR, 35.2, -HALF_W, BODY));
+  }
+  // The raised cab, its -Z side split into four segments.
+  const cx0 = nx - 8;
+  const cx1 = nx - 0.8;
+  faces.push(...box([cx0, 35.2, -1.4], [cx1, 36.1, 1.4], BODY));
+  for (let k = 0; k < 4; k++) {
+    const xa = cx0 + (cx1 - cx0) * (k / 4);
+    const xb = cx0 + (cx1 - cx0) * ((k + 1) / 4);
+    faces.push(quadZ(xa, xb, 35.2, 36.1, -1.4, BODY));
+  }
   // A bevelled, snow-dust roof over the cab.
-  faces.push(...box([nx - 8, 36.1, -1.1], [nx - 0.4, 36.4, 1.1], ROOF));
+  faces.push(...box([cx0, 36.1, -1.1], [cx1 + 0.4, 36.4, 1.1], ROOF));
   // The raked windscreen backing, then the paired panes a touch proud of it.
-  // Both are wound so their normal points +X, the way the engine runs.
   const xb = nx - 0.4;
   const xt = nx - 0.8;
   const yb = 35.2;
   const yt = 36.1;
-  const inv = 0.02 / Math.hypot(0.4, yt - yb); // pane offset along the slope
+  const inv = 0.02 / Math.hypot(0.4, yt - yb);
   const ox = (yt - yb) * inv;
   const oy = 0.4 * inv;
   faces.push({
@@ -116,6 +390,36 @@ function engineFaces(nx) {
       emissive: true,
     });
   }
+  // The side cab glazing, one pane per cab segment, and the warm dash glow,
+  // one strip per segment: small enough that the sort bias is reliable.
+  for (let k = 0; k < 4; k++) {
+    const xa = cx0 + 1.8 * k;
+    faces.push(quadZ(xa + 0.4, xa + 1.4, 35.45, 35.95, -1.41, CAB_GLASS, 0.08));
+    faces.push(quadZ(xa, xa + 1.8, 35.28, 35.4, -1.41, CAB_DASH, 0.08));
+  }
+  // The repeated louvred engine vents: three groups of four slats.
+  for (let g = 0; g < 3; g++) {
+    const gx = nx - 18 + g * 4.5;
+    for (let i = 0; i < 4; i++) {
+      faces.push(quadZ(gx, gx + 1.8, 34.2 + i * 0.17, 34.28 + i * 0.17, -HALF_W - 0.012, VENT, 0.05));
+    }
+  }
+  // The cream lightning stripe, in 2 m segments aligned with the body.
+  for (let k = 0; k < 10; k++) {
+    const xa = x0 + 2 * k;
+    faces.push(quadZ(xa, xa + 2, 33.86, 33.96, -HALF_W - 0.014, CREAM, B.stripe));
+  }
+  // The access panels: a darker inset with a fine bright top seam, aligned
+  // with the body segments.
+  for (const px of [x0 + 4, x0 + 10]) {
+    faces.push(quadZ(px, px + 2, 33.1, 34.5, -HALF_W - 0.008, [24, 42, 66], 0.05));
+    faces.push(quadZ(px, px + 2, 34.5, 34.54, -HALF_W - 0.01, [120, 140, 168], 0.05));
+  }
+  // The handrails, in 2 m segments aligned with the body.
+  for (let k = 0; k < 10; k++) {
+    const xa = x0 + 2 * k;
+    faces.push(quadZ(xa, xa + 2, 33.02, 33.08, -HALF_W - 0.02, RAIL, 0.05));
+  }
   // The bright lamp, low on the nose, facing +X.
   faces.push({
     pts: [[nx + 0.02, 33.6, 0.3], [nx + 0.02, 33.6, -0.3], [nx + 0.02, 34.2, -0.3], [nx + 0.02, 34.2, 0.3]],
@@ -123,68 +427,33 @@ function engineFaces(nx) {
     emissive: true,
   });
   // Wheel bogies.
-  faces.push(...bogie(nx - 15));
-  faces.push(...bogie(nx - 5));
+  faces.push(...bogieFaces(nx - 15));
+  faces.push(...bogieFaces(nx - 5));
   return faces;
 }
 
-// A coach centred on cx. The first coach (isFirst) gets the -Z wall built as
-// strips around the opening at local x = 0 instead of a solid box, so the
-// camera can pass through; the rest is the same shell as any coach.
-function coachFaces(cx, isFirst) {
-  const faces = [];
-  const x0 = cx - COACH_LEN / 2;
-  const x1 = cx + COACH_LEN / 2;
-  if (isFirst) {
-    // -Z wall as four strips around the opening, leaving it clear.
-    const ox0 = cx - BAY_W / 2;
-    const ox1 = cx + BAY_W / 2;
-    const oy0 = BAY_Y - BAY_H / 2;
-    const oy1 = BAY_Y + BAY_H / 2;
-    const z = -HALF_W;
-    // Wall strips wound to face -Z (outward), so the portal side sees them.
-    faces.push({ pts: [[x0, CEIL, z], [ox0, CEIL, z], [ox0, FLOOR, z], [x0, FLOOR, z]], colour: BODY });
-    faces.push({ pts: [[ox1, CEIL, z], [x1, CEIL, z], [x1, FLOOR, z], [ox1, FLOOR, z]], colour: BODY });
-    faces.push({ pts: [[ox0, oy0, z], [ox1, oy0, z], [ox1, FLOOR, z], [ox0, FLOOR, z]], colour: BODY });
-    faces.push({ pts: [[ox0, CEIL, z], [ox1, CEIL, z], [ox1, oy1, z], [ox0, oy1, z]], colour: BODY });
-    // The other eight bays on the -Z wall.
-    faces.push(...bays(cx, z, -1, 0));
-  } else {
-    // A solid shell: the -Z and +Z walls are part of the body box.
-    faces.push(...box([x0, FLOOR, -HALF_W], [x1, CEIL, HALF_W], BODY));
-    faces.push(...bays(cx, -HALF_W, -1, null));
-  }
-  // +Z wall bays (the far side), on every coach.
-  faces.push(...bays(cx, HALF_W, 1, null));
-  // Bevelled snowy roof.
-  faces.push(...box([x0, CEIL, -1.35], [x1, CEIL + 0.5, 1.35], ROOF));
-  // Dark sill along the bottom.
-  faces.push(...box([x0, 32.4, -HALF_W], [x1, FLOOR, HALF_W], SILL));
-  // Slim stripe along the -Z side, wound to face -Z (outward).
-  faces.push({
-    pts: [[x0, 33.55, -HALF_W - 0.01], [x1, 33.55, -HALF_W - 0.01], [x1, 33.35, -HALF_W - 0.01], [x0, 33.35, -HALF_W - 0.01]],
-    colour: STRIPE,
-  });
-  // Wheel bogies.
-  faces.push(...bogie(cx - 6.5));
-  faces.push(...bogie(cx + 6.5));
-  return faces;
-}
-
-// All train faces at time t, clipped at the portal plane x = 0.
+// All train faces at time t, clipped at the portal plane x = 0. Every face
+// carries `exterior: true` so the scene shades the train with its one cold
+// enamel shade, and a small sortBias so its overlays sit in front of the
+// backing they were built on.
 export function trainFaces(t) {
   const nx = noseX(t);
   const cx = coachX(t);
   const faces = [];
   faces.push(...engineFaces(nx));
   for (let i = 0; i < N_COACHES; i++) {
-    faces.push(...coachFaces(cx - PITCH * i, i === 0));
+    faces.push(...coachFaces(cx - PITCH * i, i === 0, i + 1));
+  }
+  // The concertina connectors: engine to first coach, then coach to coach.
+  faces.push(...connectorFaces(cx + 10, nx - 20, 35.2));
+  for (let i = 0; i < N_COACHES - 1; i++) {
+    faces.push(...connectorFaces(cx - PITCH * i - 11, cx - PITCH * i - 10, FLOOR));
   }
   // Clip at x = 0: keep only the part that has come out of the portal.
   const out = [];
   for (const f of faces) {
     const pts = clipX0(f.pts);
-    if (pts) out.push({ ...f, pts });
+    if (pts) out.push({ ...f, pts, exterior: true });
   }
   return out;
 }
