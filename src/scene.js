@@ -3,12 +3,15 @@
 // are imported from film.js, never copied.
 
 import { createBuffer, clear } from './buffer.js';
-import { cameraAt } from './timeline.js';
+import { cameraAt, coachX, timeAt } from './timeline.js';
 import { envAt } from './env.js';
 import { drawSky } from './sky.js';
 import { drawFaces } from './render3d.js';
 import { makeShade } from './lighting.js';
 import { clearLayer, compositeLayer, bloom, vignette } from './post.js';
+import { trainFaces } from './train.js';
+import { cabinFaces } from './cabin.js';
+import { smoothstep } from './mathutil.js';
 import { FPS, FRAMES } from './film.js';
 
 export const WIDTH = 1280;
@@ -17,30 +20,81 @@ export const HEIGHT = 720;
 // and the length from here; there is never a second copy of either number.
 export { FPS, FRAMES };
 
-// The models are empty for this ticket (no terrain, train or snow yet); the
-// layer, the face ids and the shade are set up exactly as a later ticket will
-// need them. Kept between calls; only re-created when the frame size changes,
-// so nothing is allocated per frame that can be allocated once.
-const FACES = [];
+// The train and the cabin move, so their faces are rebuilt each frame; the
+// layer and the face ids are kept between calls and only re-created when the
+// frame size changes, so nothing is allocated per frame that can be once.
 let layer = null;
 let ids = null;
-
-// The shade function for the current env.shade. env.shade does not change over
-// the film yet, so this is built once and reused; it is rebuilt only if a
-// later ticket makes env.shade a different object.
-let shadeEnv = null;
-let shadeFn = null;
-function shadeFor(shade) {
-  if (shade !== shadeEnv) {
-    shadeEnv = shade;
-    shadeFn = makeShade(shade);
-  }
-  return shadeFn;
-}
 
 // The base the sky and the models do not cover: a dark night ground, so every
 // pixel is filled even before there is any terrain.
 const BASE = [10, 13, 22];
+
+// --- shading ---
+// The outside is lit by the cold moon (env.shade); the cabin is lit warmly from
+// within. The moon shade is cached (env.shade is a frozen constant so far); the
+// warm shade is built once.
+let moonEnv = null;
+let moonShade = null;
+function moonShadeFor(shade) {
+  if (shade !== moonEnv) {
+    moonEnv = shade;
+    moonShade = makeShade(shade);
+  }
+  return moonShade;
+}
+
+const WARM_ENV = Object.freeze({
+  sunDir: [0, 1, 0],
+  sunColour: [255, 214, 160],
+  sunStrength: 0.5,
+  skyTop: [230, 196, 150],
+  seaBounce: [140, 112, 84],
+  haze: [30, 26, 30],
+  hazeDensity: 0.0004,
+  lights: {},
+  points: [],
+});
+let warmShade = null;
+function warmShadeFor() {
+  if (!warmShade) warmShade = makeShade(WARM_ENV);
+  return warmShade;
+}
+
+// The shade for one frame. Emissive and night faces give their colour straight
+// (they are lights or dark glass); faces inside the cabin volume — tagged or
+// not — get the warm interior light; everything else gets the cold moon shade.
+function shadeFor(env, t) {
+  const moon = moonShadeFor(env.shade);
+  const warm = warmShadeFor();
+  const cx = coachX(t);
+  return function shade(face, normal, centre, depth) {
+    if (face.emissive || face.night) return face.colour;
+    const inside =
+      centre[0] >= cx - 10.2 && centre[0] <= cx + 10.2 &&
+      centre[1] >= 32.9 && centre[1] <= 35.9 &&
+      centre[2] >= -1.62 && centre[2] <= 1.62;
+    if (inside || face.warm) return warm(face, normal, centre, depth);
+    return moon(face, normal, centre, depth);
+  };
+}
+
+// --- exposure ramp ---
+// From 23 s to 27 s the frame's colour temperature warms from cold blue to
+// amber as the camera goes through the window. Smoothstep, so no hard switch.
+function exposureRamp(buf, t) {
+  const warmAmt = smoothstep(23, 27, t);
+  if (warmAmt <= 0) return;
+  const liftR = 0.1 * warmAmt;
+  const liftG = 0.05 * warmAmt;
+  const dropB = 0.12 * warmAmt;
+  const d = buf.data;
+  for (let i = 0; i < d.length; i += 4) {
+    d[i] += (255 - d[i]) * liftR;
+    d[i + 1] += (255 - d[i + 1]) * liftG;
+    d[i + 2] *= 1 - dropB;
+  }
+}
 
 // Draws one frame into buf. opts = { models = true, post = true }: each
 // switches off a group of passes so tests can compare paths. `frame` may be
@@ -59,8 +113,9 @@ export function renderLayers(buf, frame, opts = {}) {
   // 2. The sky.
   drawSky(buf, cam);
 
-  // 3. The models, antialiased in a 2x layer and composited down. The face
-  //    ids are cleared each frame and kept between calls, like the layer.
+  // 3. The train and the cabin, antialiased in a 2x layer and composited down.
+  //    The face ids are cleared each frame and kept between calls, like the
+  //    layer.
   if (models) {
     const lw = 2 * buf.width;
     const lh = 2 * buf.height;
@@ -70,13 +125,23 @@ export function renderLayers(buf, frame, opts = {}) {
     }
     clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
+    const t = timeAt(frame);
+    // The lens is in the compartment once it has passed the opening plane:
+    // the cabin layers are then drawn in order, in front of the shell.
+    const cx = coachX(t);
+    const inside =
+      cam.pos[2] > -1.6 &&
+      cam.pos[0] >= cx - 10.2 && cam.pos[0] <= cx + 10.2 &&
+      cam.pos[1] >= 32.9 && cam.pos[1] <= 35.9;
+    const faces = trainFaces(t).concat(cabinFaces(t, inside));
     ids.fill(0);
-    drawFaces(layer, cam2, FACES, shadeFor(env.shade), ids);
+    drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
     compositeLayer(buf, layer, 2);
   }
 
-  // 4. Bloom and vignette.
+  // 4. The exposure ramp, bloom and vignette.
   if (post) {
+    exposureRamp(buf, timeAt(frame));
     bloom(buf, { threshold: 215, radius: 24, amount: 0.42 });
     vignette(buf, 0.25);
   }
