@@ -1,12 +1,18 @@
 #!/usr/bin/env node
 // A small static file server so the browser can load the ES modules.
 // Node only, built-ins only. Usage: node tools/serve.js [port]
+// The server binds to the IPv4 loopback address only, so the private
+// checkout never leaves this machine, and it refuses hidden paths such
+// as /.git and /.crew.
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+
+// The only address this server listens on: IPv4 loopback.
+const HOST = '127.0.0.1';
 
 const rawPort = process.argv[2];
 const port = rawPort === undefined ? 8080 : Number(rawPort);
@@ -31,7 +37,15 @@ export function contentType(ext) {
   return TYPES[ext.toLowerCase()] ?? 'application/octet-stream';
 }
 
-const server = createServer(async (req, res) => {
+// True when the pathname addresses a hidden file or directory: any path
+// segment that starts with a dot. /.git/config and /.crew are hidden;
+// /index.html and /src/film.js are not.
+export function isHiddenPath(pathname) {
+  return pathname.split('/').some((segment) => segment.startsWith('.'));
+}
+
+// The request handler, exported so tests can drive it without a socket.
+export async function handleRequest(req, res) {
   let pathname;
   try {
     pathname = decodeURIComponent(new URL(req.url, 'http://localhost').pathname);
@@ -41,6 +55,13 @@ const server = createServer(async (req, res) => {
     return;
   }
   if (pathname === '/') pathname = '/index.html';
+
+  // Refuse hidden files and directories outright.
+  if (isHiddenPath(pathname)) {
+    res.writeHead(403, { 'content-type': 'text/plain; charset=utf-8' });
+    res.end('forbidden');
+    return;
+  }
 
   // Refuse anything that resolves outside the project folder.
   const file = path.resolve(root, '.' + pathname);
@@ -59,11 +80,15 @@ const server = createServer(async (req, res) => {
     res.writeHead(404, { 'content-type': 'text/plain; charset=utf-8' });
     res.end('not found');
   }
+}
+
+const server = createServer((req, res) => {
+  handleRequest(req, res);
 });
 
 // Running this file is what starts the server; importing it starts nothing.
 if (typeof process.argv[1] === 'string' && process.argv[1].endsWith('serve.js')) {
-  server.listen(port, () => {
-    console.log(`serving ${root} at http://localhost:${port}/`);
+  server.listen(port, HOST, () => {
+    console.log(`serving ${root} at http://${HOST}:${port}/`);
   });
 }
