@@ -44,6 +44,15 @@ const SURROUND_C = [46, 36, 30]; // dark inset surrounds
 const BRASS = [196, 152, 74]; // brass sill trim
 const SEAT_C = [38, 104, 112]; // deep petrol teal
 const SEAT_LIT = [130, 178, 172]; // the warm pool light on a seat
+// The detailed -X back face: a darker outer frame with a lighter inset panel.
+// The warm lamp multiplies blue down and the exposure ramp lifts red, so the
+// panel base carries extra blue and green: rendered, it reads blue-green with
+// blue and green each ~25 over red, and the frame ~20+ lumens under the panel.
+const SEAT_FRAME_C = [26, 56, 84]; // the darker outer frame
+const SEAT_PANEL_C = [38, 107, 182]; // the lighter inset panel
+const SEAM_C = [22, 44, 62]; // the narrow seams between panel channels
+const POCKET_C = [26, 40, 52]; // the stitched dark magazine pocket
+const STITCH_C = [120, 132, 128]; // the pocket's stitch line
 const PLINTH_C = [30, 24, 22]; // dark plinths
 const WOOD_C = [116, 78, 46]; // wooden armrests
 const IVORY = [238, 228, 206]; // antimacassars
@@ -469,12 +478,17 @@ function seat(cx, lx, side, t) {
   const strobed = (colour) =>
     strobeTint(mixColor(colour, SEAT_LIT, 0.45 * floorPool(lx)), x, t);
   const faces = [];
-  // The dark plinth: strobe only, it stays dark.
-  faces.push(...box([x - 0.24, FLOOR, zc - 0.42], [x + 0.24, FLOOR + 0.26, zc + 0.42], strobeTint(PLINTH_C, x, t)));
+  // The dark plinth: strobe only, it stays dark. Its aisle-side edge is inset
+  // to 0.62 m, clear of the gold border lines at 0.585 +- 0.018, so the aisle
+  // edges stay visible past every seat (the pedestal recesses from the cushion).
+  const pz0 = zc - side * 0.38;
+  const pz1 = zc + side * 0.42;
+  faces.push(...box([x - 0.24, FLOOR, Math.min(pz0, pz1)], [x + 0.24, FLOOR + 0.26, Math.max(pz0, pz1)], strobeTint(PLINTH_C, x, t)));
   // The cushion, top at SEAT_TOP.
   faces.push(...box([x - 0.28, FLOOR + 0.26, zc - 0.44], [x + 0.28, SEAT_TOP, zc + 0.44], strobed(SEAT_C)));
-  // The back, outboard side, facing along X.
-  faces.push(...box([x - 0.48, SEAT_TOP, zc - 0.44], [x - 0.28, 34.42, zc + 0.44], strobed(SEAT_C)));
+  // The back, outboard side, facing along X. Its -X face is the darker outer
+  // frame the inset panel, seams, pocket and grab bar are detailed on below.
+  faces.push(...box([x - 0.48, SEAT_TOP, zc - 0.44], [x - 0.28, 34.42, zc + 0.44], strobeTint(SEAT_FRAME_C, x, t)));
   // The bevelled headrest and the antimacasars over it.
   faces.push(...capBevel(x - 0.5, x - 0.24, 34.42, 34.64, zc, 0.4, strobed(SEAT_C)));
   faces.push({
@@ -508,11 +522,43 @@ function seat(cx, lx, side, t) {
       warm: true,
     });
   }
+  // The -X back face detail, a shade in front of the back so it paints over the
+  // frame: the inset panel with its 0.02 m piping, four narrow seams, the
+  // stitched magazine pocket and its stitch line, and the brass grab bar on two
+  // end mounts. Wound so every quad faces -X, towards the lens.
+  const xb = x - 0.486;
+  const detail = (ya, yb, za, zb, colour, bias = 2) =>
+    faces.push({
+      pts: [[xb, ya, za], [xb, ya, zb], [xb, yb, zb], [xb, yb, za]],
+      colour: strobeTint(colour, x, t),
+      warm: true,
+      layer: LAYER.FURNITURE,
+      bias,
+    });
+  // The lighter inset panel, then the fine warm piping around its edge.
+  detail(33.6, 34.24, zc - 0.35, zc + 0.35, SEAT_PANEL_C);
+  detail(34.22, 34.24, zc - 0.35, zc + 0.35, PIPING);
+  detail(33.6, 33.62, zc - 0.35, zc + 0.35, PIPING);
+  detail(33.62, 34.22, zc - 0.35, zc - 0.33, PIPING);
+  detail(33.62, 34.22, zc + 0.33, zc + 0.35, PIPING);
+  // Four narrow seams dividing the panel into five channels.
+  for (const sz of [-0.21, -0.07, 0.07, 0.21]) {
+    detail(33.62, 34.22, zc + sz - 0.006, zc + sz + 0.006, SEAM_C);
+  }
+  // The stitched dark magazine pocket at the foot of the back, and its thread.
+  detail(33.5, 33.8, zc - 0.28, zc + 0.28, POCKET_C);
+  detail(33.805, 33.82, zc - 0.26, zc + 0.26, STITCH_C, 3);
+  // The brass grab bar across the top, on two end mounts.
+  detail(34.25, 34.35, zc - 0.37, zc - 0.33, MOUNT_C);
+  detail(34.25, 34.35, zc + 0.33, zc + 0.37, MOUNT_C);
+  detail(34.27, 34.33, zc - 0.35, zc + 0.35, BRASS, 3);
   return faces;
 }
 
 // The soft grounding shadow under one seat: two nested quads on the floor,
-// drawn before the seat so the seat sits on its shadow.
+// drawn before the seat so the seat sits on its shadow. The aisle-side edge is
+// pulled back to 0.62 m from the centreline, clear of the gold border lines at
+// 0.585 +- 0.018, so the aisle edges stay visible past every seat.
 function seatShadow(cx, lx, side) {
   const x = cx + lx;
   const zc = side * SEAT_Z;
@@ -525,8 +571,10 @@ function seatShadow(cx, lx, side) {
     layer: LAYER.FURNITURE,
     bias: -2,
   });
+  const e0 = zc - side * 0.38; // the aisle-side edge, clear of the gold lines
+  const e1 = zc + side * 0.58; // the outboard edge
   return [
-    q(x - 0.62, x + 0.62, zc - 0.58, zc + 0.58, y0, SHADOW_OUT),
+    q(x - 0.62, x + 0.62, Math.min(e0, e1), Math.max(e0, e1), y0, SHADOW_OUT),
     q(x - 0.42, x + 0.42, zc - 0.38, zc + 0.38, y1, SHADOW_IN),
   ];
 }

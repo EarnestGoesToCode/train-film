@@ -210,6 +210,49 @@ test('the seats and the dark aisle read apart at 29 s', () => {
   assert.ok(seat[1] - aisle[1] > 12, 'the seat does not read warmer than the aisle');
 });
 
+test('the seat backs read framed blue-green with the aisle edges clear at 29 s', () => {
+  const frame = 29 * FPS;
+  // 640 wide so the 0.036 m gold lines are ~2.5 px and their patches read.
+  const buf = createBuffer(640, 360);
+  renderFrame(buf, frame);
+  const cam = cameraAt(frame, 640, 360);
+  const cx = coachX(29);
+  // Mean RGB of a 5x5 patch around the projection of a world point.
+  const patch = (p) => {
+    const pr = project(cam, p);
+    assert.ok(pr, 'the sample point is behind the lens');
+    let r = 0;
+    let g = 0;
+    let b = 0;
+    let n = 0;
+    for (let dy = -2; dy <= 2; dy++) {
+      for (let dx = -2; dx <= 2; dx++) {
+        const px = Math.round(pr.x) + dx;
+        const py = Math.round(pr.y) + dy;
+        if (px < 0 || py < 0 || px >= 640 || py >= 360) continue;
+        const i = (py * 640 + px) * 4;
+        r += buf.data[i];
+        g += buf.data[i + 1];
+        b += buf.data[i + 2];
+        n++;
+      }
+    }
+    assert.ok(n > 0, 'the sample point is off-screen');
+    return [(r / n), (g / n), (b / n)];
+  };
+  const lum = (c) => (c[0] + c[1] + c[2]) / 3;
+  // The lighter inset panel on the -X back face, and the darker outer frame
+  // beside it: the panel must read blue-green and the frame sit well under it.
+  const panel = patch([cx + 2.02, 33.9, -1.0]);
+  const border = patch([cx + 2.02, 34.0, -1.4]);
+  assert.ok(panel[2] - panel[0] >= 20, `the panel is not blue over red: ${panel}`);
+  assert.ok(panel[1] - panel[0] >= 20, `the panel is not green over red: ${panel}`);
+  assert.ok(lum(panel) - lum(border) >= 18, `border ${lum(border)} vs panel ${lum(panel)}`);
+  // The gold border lines stay visible past a seat row, not under a shadow.
+  const gold = patch([cx + 5, 33.021, -0.585]);
+  assert.ok(gold[0] > 140, `the aisle edge is still covered: ${gold}`);
+});
+
 test('three consecutive frames near 27.8 s change smoothly', () => {
   const frames = [27.8 * FPS - 1, 27.8 * FPS, 27.8 * FPS + 1];
   const bufs = frames.map((f) => {
