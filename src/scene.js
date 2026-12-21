@@ -12,6 +12,13 @@ import { clearLayer, compositeLayer, bloom, vignette } from './post.js';
 import { trainFaces } from './train.js';
 import { cabinFaces } from './cabin.js';
 import { drawIce, valleyFaces, valleyShade } from './valley.js';
+import {
+  BRIDGE,
+  bridgeFarFaces,
+  bridgeNearFaces,
+  bridgeShade,
+  drawPierShadows,
+} from './bridge.js';
 import { smoothstep } from './mathutil.js';
 import { FPS, FRAMES } from './film.js';
 
@@ -123,19 +130,25 @@ export function renderLayers(buf, frame, opts = {}) {
   // 2. The sky.
   drawSky(buf, cam);
 
-  // 3. The valley: the frozen river (a per-pixel ice pass), then the static
-  //    terrain, drawn after the sky and before every train/cabin face as its
-  //    own pass — never intermixed with the cabin's sort biases. Skipped when
-  //    the lens is inside the carriage, where the landscape is hidden, and when
-  //    models are off, so models:false omits all geometry including terrain.
+  // 3. The valley: the frozen river (a per-pixel ice pass), the soft contact
+  //    shadows where the piers meet it, then the static terrain, drawn after
+  //    the sky and before every train/cabin face as its own pass — never
+  //    intermixed with the cabin's sort biases. Skipped when the lens is
+  //    inside the carriage, where the landscape is hidden, and when models are
+  //    off, so models:false omits all geometry including terrain.
   if (models && !inside) {
     drawIce(buf, cam);
+    drawPierShadows(buf, cam);
     drawFaces(buf, cam, valleyFaces(), valleyShade());
   }
 
   // 4. The train and the cabin, antialiased in a 2x layer and composited down.
   //    The face ids are cleared each frame and kept between calls, like the
-  //    layer.
+  //    layer. The bridge is drawn in the same layer in three passes so the
+  //    painter's order is right: the far truss, piers, deck and track behind
+  //    the train, then the train and cabin, then the near truss last, so its
+  //    diagonals occlude the train while the lens is on the -Z side. Once the
+  //    lens has crossed the near truss plane the near truss is not drawn.
   if (models) {
     const lw = 2 * buf.width;
     const lh = 2 * buf.height;
@@ -145,9 +158,15 @@ export function renderLayers(buf, frame, opts = {}) {
     }
     clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
+    if (!inside) {
+      drawFaces(layer, cam2, bridgeFarFaces(), bridgeShade(), null);
+    }
     const faces = trainFaces(t).concat(cabinFaces(t, inside));
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
+    if (!inside && cam.pos[2] < -BRIDGE.trussZ) {
+      drawFaces(layer, cam2, bridgeNearFaces(), bridgeShade(), null);
+    }
     compositeLayer(buf, layer, 2);
   }
 
