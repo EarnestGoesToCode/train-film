@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Renders the T-004 models (headland, lighthouse, houses) to PNG files so
-// the boss can look. Node only.
+// the director can look. Node only.
 import { mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { createBuffer, clear } from '../src/buffer.js';

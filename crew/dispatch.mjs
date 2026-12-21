@@ -11,7 +11,7 @@ import path from 'node:path';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const MODEL = 'ollama/qwen4:35b-a3b';
-const MINUTES = Number(process.env.CREW_MINUTES || 60);
+const MINUTES = Number(process.env.CREW_MINUTES || 90);
 const die = (m) => { console.error(`dispatch: ${m}`); process.exit(2); };
 
 const [worker, id, flag] = process.argv.slice(2);
