@@ -11,6 +11,8 @@ import { makeShade } from './lighting.js';
 import { clearLayer, compositeLayer, bloom, vignette } from './post.js';
 import { trainFaces } from './train.js';
 import { cabinFaces } from './cabin.js';
+import { coachSway, swayFace } from './sway.js';
+import { faceCentre } from './mesh.js';
 import { drawIce, valleyFaces, valleyShade } from './valley.js';
 import {
   BRIDGE,
@@ -97,6 +99,8 @@ function shadeFor(env, t) {
 // --- exposure ramp ---
 // From 23 s to 27 s the frame's colour temperature warms from cold blue to
 // amber as the camera goes through the window. Smoothstep, so no hard switch.
+// The lift is weighted by how lit each pixel already is, so near-black pixels
+// — the tunnel-dark windows — stay black instead of being lifted.
 function exposureRamp(buf, t) {
   const warmAmt = smoothstep(23, 27, t);
   if (warmAmt <= 0) return;
@@ -105,10 +109,31 @@ function exposureRamp(buf, t) {
   const dropB = 0.12 * warmAmt;
   const d = buf.data;
   for (let i = 0; i < d.length; i += 4) {
-    d[i] += (255 - d[i]) * liftR;
-    d[i + 1] += (255 - d[i + 1]) * liftG;
-    d[i + 2] *= 1 - dropB;
+    const m = Math.max(d[i], d[i + 1], d[i + 2]);
+    const w = smoothstep(10, 48, m);
+    if (w <= 0) continue;
+    d[i] += (255 - d[i]) * liftR * w;
+    d[i + 1] += (255 - d[i + 1]) * liftG * w;
+    d[i + 2] *= 1 - dropB * w;
   }
+}
+
+// The train and the cabin at time t, with the selected coach's sway applied
+// to the shell and the contents together: one gentle roll about the x axis
+// through [coachX(t), 34.4, 0] and a vertical lift, so the whole carriage
+// reads as one place on its bogies. The engine and the other coaches keep
+// their course. The camera path is untouched.
+export function sceneFaces(t, inside) {
+  const cx = coachX(t);
+  const s = coachSway(cx, t);
+  const train = [];
+  for (const f of trainFaces(t)) {
+    const c = faceCentre(f);
+    train.push(Math.abs(c[0] - cx) <= 10.5 ? swayFace(f, s) : f);
+  }
+  const cabin = [];
+  for (const f of cabinFaces(t, inside)) cabin.push(swayFace(f, s));
+  return train.concat(cabin);
 }
 
 // Draws one frame into buf. opts = { models = true, post = true, snow = true }:
@@ -182,7 +207,7 @@ export function renderLayers(buf, frame, opts = {}) {
 
     // Pass 3: the train and the cabin, then the near truss last.
     clearLayer(layer);
-    const faces = trainFaces(t).concat(cabinFaces(t, inside));
+    const faces = sceneFaces(t, inside);
     ids.fill(0);
     drawFaces(layer, cam2, faces, shadeFor(env, t), ids);
     if (!inside && cam.pos[2] < -BRIDGE.trussZ) {
