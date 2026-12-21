@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-006: Arched tunnel, approaching glow and moving headlight
 
