@@ -27,3 +27,6 @@ node render.js --frame 1530 && node render.js --frame 1710
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+The run timed out. Your timeline, train and cabin were preserved in 33e37d0. Keep those, no redesign. Finish scene.js wiring and test/crossing.test.js FIRST. Render the cabin only after it emerges (clip against x=0). Night panes must be visible on both sides inside. Reverse winding of the four exterior -Z wall strips and stripe (currently +Z). Keep 6 seat rows. Close the end around the door. Use the shade wrapper to light cabin faces even when they have no tags. Run ./test.sh and commit immediately once green. Keep scope tight and do not spend time re-planning.
