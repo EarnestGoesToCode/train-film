@@ -13,6 +13,7 @@ import { smoothstep, mix } from './mathutil.js';
 import { vnoise } from './noise.js';
 import { coachX } from './timeline.js';
 import { coachSway, swayPoint } from './sway.js';
+import { sub, cross, dot, normalize } from './vec3.js';
 
 // The entry bay and the night panes, in world metres — the same numbers
 // train.js and cabin.js build them with, so the glass sits on the real glass.
@@ -20,6 +21,9 @@ const BAY_W = 1.48;
 const BAY_H = 1.28;
 const BAY_Y = 34.4;
 const HALF_W = 1.6;
+// The bay overlay is an outside-only effect that only matters once the lens is
+// closing on the coach; before this it is skipped entirely.
+const BAY_T0 = 18;
 
 // The tunnel beat: the moving exterior light stops at 28 s and the centre of
 // the glass is near black by 28.7 s.
@@ -40,6 +44,51 @@ function lensInside(cam, cx) {
     cam.pos[1] >= 32.9 &&
     cam.pos[1] <= 35.9
   );
+}
+
+// --- the wall-local frame ---
+// The glass detail is anchored to the wall, not to the projected bounding box,
+// so it does not crawl as the lens moves. A pane or the bay is a planar quad;
+// its local frame is the origin corner plus the two edge vectors. quadUV maps a
+// screen pixel to the wall-local (u, v) where the camera ray through it meets
+// the quad's plane, and rejects the pixel when the ray is parallel to the plane,
+// meets it behind the lens, or lands outside the quad (u or v beyond 0..1). That
+// rejection is what keeps the shading on the glass itself instead of the whole
+// screen bounding box.
+function quadFrame(c0, c1, c3) {
+  const bu = sub(c1, c0);
+  const bv = sub(c3, c0);
+  const bu2 = dot(bu, bu);
+  const bv2 = dot(bv, bv);
+  if (bu2 <= 1e-12 || bv2 <= 1e-12) return null;
+  return { o: c0, bu, bv, n: normalize(cross(bu, bv)), bu2, bv2 };
+}
+
+// The wall-local (u, v) of the screen pixel (sx, sy) on the quad's plane, or
+// null when the pixel is not on the glass. The ray direction is built inline
+// (unnormalised is fine: the intersection point is the same) so the per-pixel
+// path allocates nothing but the returned pair.
+function quadUV(cam, q, sx, sy) {
+  const ax = sx - cam.width / 2;
+  const ay = cam.height / 2 - sy;
+  const dx = cam.forward[0] * cam.focal + cam.right[0] * ax + cam.up[0] * ay;
+  const dy = cam.forward[1] * cam.focal + cam.right[1] * ax + cam.up[1] * ay;
+  const dz = cam.forward[2] * cam.focal + cam.right[2] * ax + cam.up[2] * ay;
+  const den = q.n[0] * dx + q.n[1] * dy + q.n[2] * dz;
+  if (den > -1e-9 && den < 1e-9) return null;
+  const t =
+    (q.n[0] * (q.o[0] - cam.pos[0]) +
+      q.n[1] * (q.o[1] - cam.pos[1]) +
+      q.n[2] * (q.o[2] - cam.pos[2])) /
+    den;
+  if (t <= 0) return null;
+  const rx = cam.pos[0] + t * dx - q.o[0];
+  const ry = cam.pos[1] + t * dy - q.o[1];
+  const rz = cam.pos[2] + t * dz - q.o[2];
+  const u = (rx * q.bu[0] + ry * q.bu[1] + rz * q.bu[2]) / q.bu2;
+  const v = (rx * q.bv[0] + ry * q.bv[1] + rz * q.bv[2]) / q.bv2;
+  if (u < 0 || u > 1 || v < 0 || v > 1) return null;
+  return [u, v];
 }
 
 // --- the pane glass ---
@@ -124,13 +173,19 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     const face = faces[fi];
     if (!face.night) continue;
     const id = fi + 1;
+    // The pane's wall-local frame, so the frost is anchored to the glass and
+    // not to the projected box. A pane whose corners are not a quad is out.
+    const pts = face.pts;
+    if (pts.length < 4) continue;
+    const q = quadFrame(pts[0], pts[1], pts[3]);
+    if (!q) continue;
     // Project the pane's corners; a pane with a corner behind the lens is out.
     let minX = Infinity;
     let maxX = -Infinity;
     let minY = Infinity;
     let maxY = -Infinity;
     let ok = true;
-    for (const p of face.pts) {
+    for (const p of pts) {
       const pr = project(cam, p);
       if (!pr) {
         ok = false;
@@ -152,12 +207,12 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     const y1 = Math.min(h - 1, Math.ceil(maxY));
     if (x0 > x1 || y0 > y1) continue;
     for (let yy = y0; yy <= y1; yy++) {
-      const v = (maxY - (yy + 0.5)) / spanY;
       const row = yy * w;
       for (let xx = x0; xx <= x1; xx++) {
         if (ids[row + xx] !== id) continue;
-        const u = (xx + 0.5 - minX) / spanX;
-        shadePane(d, (row + xx) * 4, u, v, k);
+        const uv = quadUV(cam, q, xx + 0.5, yy + 0.5);
+        if (!uv) continue;
+        shadePane(d, (row + xx) * 4, uv[0], uv[1], k);
       }
     }
   }
@@ -226,6 +281,8 @@ function shadeBay(d, i4, u, v, k) {
 }
 
 function drawBayGlass(layer, cam, t, cx) {
+  // Skip the bay entirely before the lens is closing on the coach.
+  if (t < BAY_T0) return;
   const s = coachSway(cx, t);
   const x0 = cx - BAY_W / 2;
   const x1 = cx + BAY_W / 2;
@@ -247,6 +304,10 @@ function drawBayGlass(layer, cam, t, cx) {
     [x1, y1, z],
     [x0, y1, z],
   ].map((p) => swayPoint(p, s));
+  // The bay's wall-local frame, so the frost is anchored to the aperture and
+  // not to the projected box.
+  const q = quadFrame(corners[0], corners[1], corners[3]);
+  if (!q) return;
   // Project; if any corner is behind the lens the aperture is not being
   // looked through any more and there is nothing to project.
   let minX = Infinity;
@@ -273,11 +334,14 @@ function drawBayGlass(layer, cam, t, cx) {
   if (bx0 > bx1 || by0 > by1) return;
   const d = layer.data;
   for (let yy = by0; yy <= by1; yy++) {
-    const v = (maxY - (yy + 0.5)) / spanY;
     const row = yy * w;
     for (let xx = bx0; xx <= bx1; xx++) {
-      const u = (xx + 0.5 - minX) / spanX;
-      shadeBay(d, (row + xx) * 4, u, v, k);
+      // The ray-plane intersection gives the true wall-local point; pixels off
+      // the aperture (u or v outside 0..1) are rejected, so the glass stays on
+      // the opening instead of the whole bounding box.
+      const uv = quadUV(cam, q, xx + 0.5, yy + 0.5);
+      if (!uv) continue;
+      shadeBay(d, (row + xx) * 4, uv[0], uv[1], k);
     }
   }
 }
