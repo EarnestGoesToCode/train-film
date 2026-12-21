@@ -25,3 +25,6 @@ node render.js --frame 900
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+Frames 90 and 900 show almost no snow at review scale. In 12 million m³, 14,600 particles yield <1 flake in the first 6 m. Add a separate much denser near/mid world field from hashed 3 m cells within 18 m of camera, smoothly fade in/out with depth. Aim for 40–90 visible flakes at 2..16 m including 3–10 within 6 m. Use radius ~1.4 px at 14 m up to ~5 px near and soft opacity ~0.25-0.48. Slightly enlarge distant specks (minimum sigma ~0.8 at 720p). Compute streaks with cameraAt((t+dt)*FPS,width,height) instead of the same cam, dt from FPS (remove hardcoded 1/60), smear up to 24 px with enough splats, smooth length transition. Occlude using ray intersection with z=-1.6 over entire train x range noseX-106..noseX, y=32..36.4, not flake's own x. Verify counts of near flakes at t=1.5 and 15 and genuine camera-driven directional movement. Keep tests and budget green, commit promptly.
