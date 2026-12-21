@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-012: Keep the amber windows visible and finish the train exterior
 
