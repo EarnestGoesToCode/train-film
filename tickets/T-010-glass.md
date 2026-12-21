@@ -25,3 +25,6 @@ node render.js --frame 1440
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+Your two source files are preserved in f115df1. Write the required test/glass.test.js FIRST. Then fix the bay rectangle: at present drawBayGlass shades the entire screen bounding box even outside the swaying aperture and before the train emerges. Skip bay before 18s, and compute actual local UV coordinates via ray-plane intersection or inverse projected quad, rejecting u,v outside 0..1. Reuse for interior panes to keep frost anchored. Keep face id test. Run tests and commit immediately, no extra probes beyond the ticket.
