@@ -28,3 +28,6 @@ Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and frac
 
 ### Send-back 1
 Your two source files are preserved in f115df1. Write the required test/glass.test.js FIRST. Then fix the bay rectangle: at present drawBayGlass shades the entire screen bounding box even outside the swaying aperture and before the train emerges. Skip bay before 18s, and compute actual local UV coordinates via ray-plane intersection or inverse projected quad, rejecting u,v outside 0..1. Reuse for interior panes to keep frost anchored. Keep face id test. Run tests and commit immediately, no extra probes beyond the ticket.
+
+### Send-back 2
+The projection fix is preserved in 2d927fb. Only remaining task for this run: create test/glass.test.js. Use small (e.g. 320x180) renderLayers comparisons at 24s and 26s with glass true vs false, localized differences, edge vs centre, determinism, three adjacent samples and tunnel darkening. No more source edits or open-ended investigation. Run ./test.sh, then immediately commit the test.
