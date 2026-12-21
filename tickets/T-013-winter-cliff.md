@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-013: Anchor the cliff snow and restore night depth
 
