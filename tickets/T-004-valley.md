@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-004: Moonlit winter valley and frozen river
 
