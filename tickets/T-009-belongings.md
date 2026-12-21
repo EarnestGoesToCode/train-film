@@ -25,3 +25,6 @@ node render.js --frame 1580
 
 ## Notes from the director
 Read BRIEF.md. No dependencies, no Node in src, no Math.random. Seconds and fractional frames throughout. Use existing helpers. No question tool. Commit when green, then report concisely.
+
+### Send-back 1
+At 1580 the cup appears behind the tabletop. Give the cup a positive bias (~2 m above tabletop), its band and rim slightly higher, and check projected pixels at 26.2 s. Coat is a single flat rectangle: add sloped shoulders flaring from ±0.09 m at the collar to ±0.28 m below, tapered sleeves angled out to ±0.36 m at cuffs, contrasting triangular lapels and angled scarf ends, all swinging together. At 1750 the newspaper looks like solid black rectangles: replace two solid ink columns with 9–12 rows of narrow lines per column, vary line lengths and add a central crease; bind print to the moving page so none remains floating when the hem lifts. Keep the 0.2 s lag and all tests. Commit when green.
