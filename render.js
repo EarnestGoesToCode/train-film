@@ -20,6 +20,16 @@ function fail(message) {
   process.exit(1);
 }
 
+// The seconds the stills show: the valley, the train out of the tunnel,
+// the ride alongside, the way in — plus the last frame of the film. The
+// frames are derived from these seconds and the rate, so the beats survive
+// a change to either number; they are never hardcoded frames.
+export const STILL_SECONDS = [0, 7, 17, 24];
+
+export function stillFrames() {
+  return [...STILL_SECONDS.map((s) => Math.round(s * FPS)), FRAMES - 1];
+}
+
 // Builds the progress record the dashboard reads (tickets/T-028-dashboard.md).
 // Pure: no I/O, no clock, no randomness. state = { startedAt, now, total,
 // written, done = false, film = false }, with startedAt and now in epoch
@@ -106,7 +116,7 @@ function main() {
     const file = writeFrame(frame);
     console.log(`${file} rendered in ${(performance.now() - started).toFixed(1)} ms`);
   } else if (mode === 'stills') {
-    for (const n of [0, 300, 600, 899]) {
+    for (const n of stillFrames()) {
       console.log(writeFrame(n));
     }
   } else {
@@ -152,6 +162,10 @@ function main() {
         'yuv420p',
         '-crf',
         '18',
+        // Bound the join to the film: stale frames beyond FRAMES left in
+        // the output folder from an earlier, longer run are ignored.
+        '-frames:v',
+        String(FRAMES),
         path.join(outDir, 'film.mp4'),
       ],
       { stdio: 'inherit' }
