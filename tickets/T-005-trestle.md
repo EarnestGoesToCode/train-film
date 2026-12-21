@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-005: Snow-capped steel trestle and close truss parallax
 
