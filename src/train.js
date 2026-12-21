@@ -54,6 +54,7 @@ const GOLD = [208, 166, 84]; // gold pinstripe
 const SEAM = [18, 26, 44]; // inset panel seam
 const CONNECT_A = [13, 15, 21]; // concertina connector, dark pleat
 const CONNECT_B = [27, 30, 40]; // concertina connector, lit pleat
+const COUPLER = [22, 24, 32]; // coupler bar bridging the engine gap
 const FLANGE = [20, 22, 28]; // wheel flange disc
 const WHEEL = [56, 62, 76]; // wheel tyre disc
 const HUB = [104, 112, 130]; // wheel hub disc
@@ -68,18 +69,23 @@ const LAMP = [255, 244, 214]; // the bright headlamp (emissive)
 
 // --- sort biases (metres): small, enough to put an overlay in front of the
 // backing it sits on, never enough to leap over a genuinely nearer part ---
+// The narrow mullion (divider) and the trim ride well in front of the amber
+// (amber + 0.6 m) so they stay visible at the oblique angles of the
+// ride-along, where a thin face at a small bias can be sorted behind the wall.
+const AMBER_B = 0.03;
+const OBLIQUE = 0.6;
 const B = {
   gasket: 0.02,
-  amber: 0.03,
+  amber: AMBER_B,
   grad: 0.035,
   shadeTop: 0.045,
-  div: 0.05,
+  div: AMBER_B + OBLIQUE,
   sil: 0.055,
   frame: 0.05,
   bead: 0.065,
   glint: 0.07,
   sill: 0.06,
-  stripe: 0.03,
+  stripe: AMBER_B + OBLIQUE,
   seam: 0.02,
   wheel: 0.03,
   spring: 0.02,
@@ -164,12 +170,28 @@ function bevelZ(xa, xb, s, colour, bias) {
 }
 
 // --- the window bay ---
+// The two curtain / seat-back silhouettes of one amber bay, from its seed:
+// height, width and an offset along the lower edge (0..1 of the clear width).
+// A pure hash, so it is stable; distinct seeds give distinct dressing, so no
+// two bays repeat the same seat. Exported so the tests can check the variation.
+export function bayDressing(seed) {
+  const out = [];
+  for (let i = 0; i < 2; i++) {
+    const h = 0.2 + 0.22 * hash2(seed * 31 + 7, i * 13 + 3);
+    const wa = 0.16 + 0.3 * hash2(seed * 17 + 1, i * 7 + 5);
+    const off = 0.08 + (BAY_W - 0.16 - wa) * hash2(seed * 11 + 5, i * 3 + 11);
+    out.push({ h, wa, off, top: i === 0 });
+  }
+  return out;
+}
+
 // One bay of a coach at local centre lx, on the near (-Z) wall at z. `open`
 // is the selected opening: it gets the full frame but no amber and no
 // interior dressing, and the clear aperture BAY_W x BAY_H stays untouched.
 // The amber bays carry gradient-like bands, an inner shade at the top, a
 // narrow off-centre divider and varied curtains / seat-back silhouettes
-// along the lower edge; every variant is a pure hash, so it is stable.
+// along the lower edge; every variant is a pure hash of `seed`, so it is
+// stable and distinct per bay.
 function bayFaces(lx, z, open, seed) {
   const faces = [];
   const x0 = lx - BAY_W / 2;
@@ -186,12 +208,10 @@ function bayFaces(lx, z, open, seed) {
     // The narrow vertical divider, off centre so the warm centre stays clear.
     faces.push(quadZ(lx - 0.39, lx - 0.34, y0, y1, z, DIV_C, B.div));
     // Varied curtains or seat-back silhouettes along the lower edge.
-    for (let i = 0; i < 2; i++) {
-      const h = 0.2 + 0.22 * hash2(seed * 31 + 7, i * 13 + 3);
-      const wa = 0.16 + 0.3 * hash2(seed * 17 + 1, i * 7 + 5);
-      const xa = x0 + 0.08 + (x1 - x0 - 0.16 - wa) * hash2(seed * 11 + 5, i * 3 + 11);
+    for (const d of bayDressing(seed)) {
       faces.push(
-        quadZ(xa, xa + wa, y0, y0 + h, z, i === 0 ? SIL_A : SIL_B, B.sil),
+        quadZ(x0 + d.off, x0 + d.off + d.wa, y0, y0 + d.h, z,
+          d.top ? SIL_A : SIL_B, B.sil),
       );
     }
   }
@@ -297,9 +317,12 @@ function coachFaces(cx, isFirst, seed) {
   // The far (+Z) wall, one quad: it is culled from the near side always.
   faces.push(quadZp(x0, x1, FLOOR, CEIL, HALF_W, BODY));
   // The near (-Z) wall, split by bay, then the nine bays with their frames.
+  // Each bay gets its own stable seed (coach seed and bay index combined), so
+  // no two bays repeat the same seat dressing.
   faces.push(...nearWallFaces(cx, isFirst));
   for (let k = -4; k <= 4; k++) {
-    faces.push(...bayFaces(cx + 2 * k, -HALF_W, isFirst && k === 0, seed));
+    const baySeed = seed * 1000 + (k + 4);
+    faces.push(...bayFaces(cx + 2 * k, -HALF_W, isFirst && k === 0, baySeed));
   }
   // The trim, the roof, the shoulder bevels and the sill (also segmented, so
   // no long face can paint over a nearer trim piece).
@@ -318,22 +341,28 @@ function coachFaces(cx, isFirst, seed) {
 
 // --- the couplers ---
 // Dark concertina connectors between the cars: six alternating pleats across
-// the gap from y0 up, plus a dark plug that closes the roof slot. `y0` is the
-// lower roofline of the two cars (FLOOR between coaches, the engine deck at
-// the engine gap).
-function connectorFaces(xa, xb, y0) {
+// the gap, from y0 up to yTop, plus the dark box that closes the slot. The
+// engine gap runs from just below the floor (32.9) to the engine roof (35.2)
+// so no open air shows between the cars; the coach gaps run floor to roof.
+function connectorFaces(xa, xb, y0, yTop) {
   const faces = [];
   const n = 6;
   const w = (xb - xa) / n;
   for (let i = 0; i < n; i++) {
     const x0 = xa + i * w;
     faces.push(
-      quadZ(x0, x0 + w, y0, CEIL, i % 2 === 0 ? -1.5 : -1.42,
+      quadZ(x0, x0 + w, y0, yTop, i % 2 === 0 ? -1.5 : -1.42,
         i % 2 === 0 ? CONNECT_A : CONNECT_B, 0.01),
     );
   }
-  faces.push(...box([xa, y0, -1.3], [xb, CEIL + 0.5, 1.3], CONNECT_A));
+  faces.push(...box([xa, y0, -1.3], [xb, yTop, 1.3], CONNECT_A));
   return faces;
+}
+
+// The coupler bar that bridges the engine-coach gap under the concertina, at
+// y = 32.6, so the two undercarriages read as coupled rather than floating.
+function couplerBarFaces(xa, xb) {
+  return box([xa - 0.4, 32.44, -1.0], [xb + 0.4, 32.76, 1.0], COUPLER);
 }
 
 // --- the locomotive ---
@@ -444,10 +473,12 @@ export function trainFaces(t) {
   for (let i = 0; i < N_COACHES; i++) {
     faces.push(...coachFaces(cx - PITCH * i, i === 0, i + 1));
   }
-  // The concertina connectors: engine to first coach, then coach to coach.
-  faces.push(...connectorFaces(cx + 10, nx - 20, 35.2));
+  // The concertina connectors: engine to first coach (floor line to engine
+  // roof, plus a coupler bar under it), then coach to coach (floor to roof).
+  faces.push(...connectorFaces(cx + 10, nx - 20, 32.9, 35.2));
+  faces.push(...couplerBarFaces(cx + 10, nx - 20));
   for (let i = 0; i < N_COACHES - 1; i++) {
-    faces.push(...connectorFaces(cx - PITCH * i - 11, cx - PITCH * i - 10, FLOOR));
+    faces.push(...connectorFaces(cx - PITCH * i - 11, cx - PITCH * i - 10, FLOOR, CEIL + 0.5));
   }
   // Clip at x = 0: keep only the part that has come out of the portal.
   const out = [];

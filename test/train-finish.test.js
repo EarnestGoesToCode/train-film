@@ -8,9 +8,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createBuffer } from '../src/buffer.js';
 import { renderFrame } from '../src/scene.js';
-import { cameraAt, coachX } from '../src/timeline.js';
+import { cameraAt, coachX, noseX } from '../src/timeline.js';
 import { project } from '../src/camera.js';
 import { FPS } from '../src/film.js';
+import { trainFaces, bayDressing } from '../src/train.js';
 
 // The bay geometry, identical to src/train.js.
 const BAY_W = 1.48;
@@ -39,6 +40,22 @@ function meanDelta(a, b) {
     }
   }
   return s / n;
+}
+
+// Colours along a horizontal line of world points (used to compare the lower
+// edge of two bays). Off-screen points are skipped.
+function stripColors(buf, cam, xc, y, z) {
+  const out = [];
+  for (let sx = -0.6; sx <= 0.61; sx += 0.1) {
+    const pr = project(cam, [xc + sx, y, z]);
+    if (!pr) continue;
+    const px = Math.round(pr.x);
+    const py = Math.round(pr.y);
+    if (px < 0 || py < 0 || px >= buf.width || py >= buf.height) continue;
+    const i = (py * buf.width + px) * 4;
+    out.push([buf.data[i], buf.data[i + 1], buf.data[i + 2]]);
+  }
+  return out;
 }
 
 // Mean RGB of a 5x5 patch around the projection of one world point.
@@ -164,4 +181,87 @@ test('a complete frame including the shutter stays under 2 s', () => {
   renderFrame(buf, 19 * FPS);
   const elapsed = performance.now() - started;
   assert.ok(elapsed < 2000, `a complete frame took ${elapsed.toFixed(1)} ms`);
+});
+
+test('the engine-coach gap is closed by a concertina and a coupler bar', () => {
+  const t = 1042 / FPS;
+  const nx = noseX(t);
+  const cx = coachX(t);
+  const xa = cx + 10;
+  const xb = nx - 20;
+  assert.ok(xb > xa, 'the engine-coach gap must be positive at 1042');
+  // Geometric: a concertina spans the gap from the floor line to the engine
+  // roof, a coupler bar bridges under it, and nothing in the gap rises above
+  // the engine roof (no floating roof over open air).
+  let top = -Infinity;
+  let hasConcertina = false;
+  let hasCoupler = false;
+  for (const f of trainFaces(t)) {
+    let minX = Infinity;
+    let maxX = -Infinity;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const p of f.pts) {
+      if (p[0] < minX) minX = p[0];
+      if (p[0] > maxX) maxX = p[0];
+      if (p[1] < minY) minY = p[1];
+      if (p[1] > maxY) maxY = p[1];
+    }
+    const mid = (minX + maxX) / 2;
+    if (mid <= xa || mid >= xb) continue; // the cars' own end caps, not the gap
+    if (maxY > top) top = maxY;
+    if (minY <= 32.95 && maxY >= 35.1) hasConcertina = true;
+    const cy = (minY + maxY) / 2;
+    if (cy >= 32.4 && cy <= 32.8) hasCoupler = true;
+  }
+  assert.ok(hasConcertina, 'no concertina spans the engine-coach gap');
+  assert.ok(hasCoupler, 'no coupler bar bridges under the concertina');
+  assert.ok(top <= 35.25, `the gap top closure is above the engine roof: ${top}`);
+  // Rendered: the gap reads dark (closed), not as open bright air.
+  const frame = 1042;
+  const buf = createBuffer(640, 360);
+  renderFrame(buf, frame);
+  const cam = cameraAt(frame, 640, 360);
+  const gx = (xa + xb) / 2;
+  const pr = project(cam, [gx, 34.0, -1.5]);
+  if (pr && pr.x >= 2 && pr.x <= 638 && pr.y >= 2 && pr.y <= 358) {
+    const c = patch(buf, cam, [gx, 34.0, -1.5]);
+    const bright = (c[0] + c[1] + c[2]) / 3;
+    assert.ok(bright < 90, `the engine-coach gap reads as open air: ${c}`);
+  }
+});
+
+test('adjacent bays carry distinct, stable dressing', () => {
+  // Unit: the dressing is a pure hash of the seed, and the nine bays of a
+  // coach (coach seed * 1000 + bay index) are pairwise distinct and stable.
+  for (const coach of [1, 2]) {
+    const keys = new Set();
+    for (let k = -4; k <= 4; k++) {
+      const seed = coach * 1000 + (k + 4);
+      const d = bayDressing(seed);
+      assert.deepEqual(bayDressing(seed), d, 'dressing is not stable');
+      keys.add(JSON.stringify(d));
+    }
+    assert.equal(keys.size, 9, `coach ${coach} bays do not all differ`);
+  }
+  // Rendered: two adjacent visible bays at 1136 no longer repeat the same
+  // seat along the lower edge.
+  const frame = 1136;
+  const buf = createBuffer(640, 360);
+  renderFrame(buf, frame);
+  const cam = cameraAt(frame, 640, 360);
+  const cx = coachX(1136 / FPS);
+  const visible = [];
+  for (let k = -4; k <= 4; k++) {
+    if (k === 0) continue;
+    const pr = project(cam, [cx + 2 * k, BAY_Y, -HALF_W]);
+    if (pr && pr.x >= 2 && pr.x <= 638 && pr.y >= 2 && pr.y <= 358) visible.push(k);
+  }
+  assert.ok(visible.length >= 2, 'not enough bays in frame at 1136');
+  const a = stripColors(buf, cam, cx + 2 * visible[0], BAY_Y - BAY_H / 2 + 0.14, -HALF_W);
+  const b = stripColors(buf, cam, cx + 2 * visible[1], BAY_Y - BAY_H / 2 + 0.14, -HALF_W);
+  assert.ok(a.length > 0 && b.length > 0, 'the bay strips are off-screen');
+  const same =
+    a.length === b.length && a.every((c, i) => c[0] === b[i][0] && c[1] === b[i][1] && c[2] === b[i][2]);
+  assert.ok(!same, 'adjacent bays repeat identical dressing');
 });
