@@ -27,20 +27,28 @@ const STRAP_LEN = 0.55; // rail to the bottom of the loop
 const LOOP_W = 0.06; // half-width of the hand loop
 const BAR = 0.022; // thickness of the loop bars
 
-// The coat hangs from a brass hook on the far (+Z) wall.
+// The coat hangs from a brass hook on the far (+Z) wall: a collar at the top,
+// sloped shoulders flaring from ±0.09 m at the collar to ±0.28 m below, a body
+// down to the hem, and tapered sleeves angled out to ±0.36 m at the cuffs.
 const COAT_X = 1.05;
 const COAT_Z = 1.38;
 const HOOK = [COAT_X, 35.2, 1.5];
 const COAT_TOP = 35.14;
 const COAT_HEM = 33.85;
+const SHOULDER_Y = 34.86; // the shoulder line the flare ends at
+const SLEEVE_TOP = 34.9;
+const SLEEVE_CUFF = 33.98;
 
-// The table and cup under the far centre window.
+// The table and cup under the far centre window. The cup carries a positive
+// bias of about two metres, so the painter puts it in front of the tabletop it
+// stands on at every camera angle.
 const TABLE_TOP = 33.82;
 const CUP = [0.1, 1.1]; // [x, z] of the cup's axis
 const CUP_Y0 = TABLE_TOP;
 const CUP_Y1 = 33.925;
 const CUP_R0 = 0.032;
 const CUP_R1 = 0.045;
+const CUP_BIAS = 2;
 const LIQUID_Y = CUP_Y0 + (CUP_Y1 - CUP_Y0) / 2; // half full
 const LIQUID_R = (CUP_R0 + CUP_R1) / 2;
 
@@ -75,6 +83,7 @@ const LIQUID_C = [58, 36, 24]; // dark liquid
 const PAPER_C = [232, 226, 208]; // cream newsprint
 const INK_C = [44, 40, 38];
 const PIC_C = [120, 116, 110]; // the picture block
+const CREASE_C = [196, 188, 168]; // the central crease, paper in shadow
 const WET_C = [[22, 12, 12], [18, 10, 10], [24, 14, 14]];
 const GLINT_C = [128, 118, 100];
 
@@ -205,8 +214,27 @@ function strapFaces(cx, lx, s, t) {
 
 // --- the coat ---
 
+// A trapezoid in the X-Y plane at z, wound to face -Z: the bottom edge
+// (xa0..xb0 at ya) is narrower or wider than the top (xa1..xb1 at yb).
+function trapXY(xa0, xb0, xa1, xb1, ya, yb, z, colour, bias) {
+  return {
+    pts: [[xb0, ya, z], [xa0, ya, z], [xa1, yb, z], [xb1, yb, z]],
+    colour,
+    layer: FURNITURE,
+    bias,
+  };
+}
+
+// A triangle in the X-Y plane at z, wound to face -Z.
+function triXY(pa, pb, pc, z, colour, bias) {
+  return { pts: [[pa[0], pa[1], z], [pb[0], pb[1], z], [pc[0], pc[1], z]], colour, layer: FURNITURE, bias };
+}
+
 // The deep burgundy coat on its brass hook on the far wall, swinging 0.2 s
-// behind the straps. The hook stays on the wall; everything hanging swings.
+// behind the straps: sloped shoulders flaring from the narrow collar to the
+// shoulder line, tapered sleeves angled out to the cuffs, triangular lapels,
+// folds, brass buttons and a contrasting scarf with angled ends. The hook stays
+// on the wall; everything hanging swings together about the hook's X axis.
 function coatFaces(cx, t) {
   const a = coatAngle(t);
   const z = COAT_Z;
@@ -217,23 +245,27 @@ function coatFaces(cx, t) {
     quadXY(x0 - 0.05, x0 + 0.05, 35.14, 35.26, 1.56, HOOK_C, 1),
     quadXY(x0 - 0.03, x0 + 0.03, 35.17, 35.23, 1.47, HOOK_C, 1),
   ];
-  // The body, from the shoulders down to the hem.
-  const body = quadXY(x0 - 0.21, x0 + 0.21, COAT_HEM, COAT_TOP, z, COAT_C, 0);
-  faces.push(swing(body));
-  // The lapels, the sleeves and the folds, each a shade in front of the body.
-  faces.push(swing(quadXY(x0 - 0.15, x0 - 0.02, 34.68, 35.1, z - 0.006, COAT_DARK, 1)));
-  faces.push(swing(quadXY(x0 + 0.02, x0 + 0.15, 34.68, 35.1, z - 0.006, COAT_DARK, 1)));
-  faces.push(swing(quadXY(x0 - 0.21, x0 - 0.1, 33.95, 35.05, z - 0.004, COAT_DARK, 1)));
-  faces.push(swing(quadXY(x0 + 0.1, x0 + 0.21, 33.95, 35.05, z - 0.004, COAT_DARK, 1)));
-  faces.push(swing(quadXY(x0 - 0.065, x0 - 0.045, 33.92, 34.9, z - 0.008, COAT_FOLD, 2)));
-  faces.push(swing(quadXY(x0 + 0.045, x0 + 0.065, 33.92, 34.9, z - 0.008, COAT_FOLD, 2)));
+  // The body, from the shoulder line down to the hem.
+  faces.push(swing(quadXY(x0 - 0.28, x0 + 0.28, COAT_HEM, SHOULDER_Y, z, COAT_C, 0)));
+  // The sloped shoulders, flaring from ±0.09 m at the collar to ±0.28 m below.
+  faces.push(swing(trapXY(x0 - 0.28, x0 + 0.28, x0 - 0.09, x0 + 0.09, SHOULDER_Y, COAT_TOP, z, COAT_C, 1)));
+  // The tapered sleeves, angled out to ±0.36 m at the cuffs.
+  faces.push(swing(trapXY(x0 - 0.42, x0 - 0.3, x0 - 0.3, x0 - 0.16, SLEEVE_CUFF, SLEEVE_TOP, z - 0.006, COAT_DARK, 2)));
+  faces.push(swing(trapXY(x0 + 0.3, x0 + 0.42, x0 + 0.16, x0 + 0.3, SLEEVE_CUFF, SLEEVE_TOP, z - 0.006, COAT_DARK, 2)));
+  // The contrasting triangular lapels, from the collar down to the chest.
+  faces.push(swing(triXY([x0 - 0.05, 35.06], [x0 - 0.07, 34.52], [x0 - 0.24, 34.86], z - 0.012, COAT_DARK, 3)));
+  faces.push(swing(triXY([x0 + 0.05, 35.06], [x0 + 0.24, 34.86], [x0 + 0.07, 34.52], z - 0.012, COAT_DARK, 3)));
+  // The folds down the front.
+  faces.push(swing(quadXY(x0 - 0.065, x0 - 0.045, 33.92, 34.9, z - 0.008, COAT_FOLD, 3)));
+  faces.push(swing(quadXY(x0 + 0.045, x0 + 0.065, 33.92, 34.9, z - 0.008, COAT_FOLD, 3)));
   // Three brass buttons down the front.
   for (const by of [34.3, 34.6, 34.9]) {
-    faces.push(swing(quadXY(x0 - 0.015, x0 + 0.015, by, by + 0.03, z - 0.01, BUTTON_C, 3)));
+    faces.push(swing(quadXY(x0 - 0.015, x0 + 0.015, by, by + 0.03, z - 0.01, BUTTON_C, 4)));
   }
-  // The contrasting scarf: a wrap at the neck and a tail hanging down.
-  faces.push(swing(quadXY(x0 - 0.13, x0 + 0.13, 34.94, 35.12, z - 0.008, SCARF_C, 2)));
-  faces.push(swing(quadXY(x0 + 0.04, x0 + 0.11, 34.42, 34.96, z - 0.01, SCARF_C, 2)));
+  // The contrasting scarf: a wrap at the neck and two angled ends hanging down.
+  faces.push(swing(quadXY(x0 - 0.13, x0 + 0.13, 34.94, 35.12, z - 0.014, SCARF_C, 4)));
+  faces.push(swing(trapXY(x0 - 0.19, x0 - 0.1, x0 - 0.11, x0 - 0.04, 34.33, 34.94, z - 0.018, SCARF_C, 5)));
+  faces.push(swing(trapXY(x0 + 0.1, x0 + 0.19, x0 + 0.04, x0 + 0.11, 34.41, 34.94, z - 0.018, SCARF_C, 5)));
   return faces;
 }
 
@@ -257,21 +289,22 @@ function cupFaces(cx, t) {
   const [lx, lz] = CUP;
   const centre = [cx + lx, lz];
   const faces = [
-    // The tapered body and the rolled rim.
+    // The tapered body and the rolled rim, a shade higher than before so the
+    // band and rim read clearly above the tabletop.
     ...frustum(centre, CUP_Y0, CUP_Y1, CUP_R0, CUP_R1, 6, CUP_C, false).map(
-      (f) => ({ ...f, layer: FURNITURE, bias: 0 }),
+      (f) => ({ ...f, layer: FURNITURE, bias: CUP_BIAS }),
     ),
-    ...frustum(centre, CUP_Y1, CUP_Y1 + 0.02, CUP_R1, CUP_R1 + 0.006, 6, CUP_C, false).map(
-      (f) => ({ ...f, layer: FURNITURE, bias: 0 }),
+    ...frustum(centre, CUP_Y1 - 0.004, CUP_Y1 + 0.024, CUP_R1, CUP_R1 + 0.006, 6, CUP_C, false).map(
+      (f) => ({ ...f, layer: FURNITURE, bias: CUP_BIAS }),
     ),
   ];
   // The coloured band, a shade proud of the body at its height.
   const rAt = (y) => CUP_R0 + ((CUP_R1 - CUP_R0) * (y - CUP_Y0)) / (CUP_Y1 - CUP_Y0);
-  const y0 = 33.855;
-  const y1 = 33.875;
+  const y0 = 33.862;
+  const y1 = 33.884;
   faces.push(
     ...frustum(centre, y0, y1, rAt(y0) + 0.002, rAt(y1) + 0.002, 6, BAND_C, false).map(
-      (f) => ({ ...f, layer: FURNITURE, bias: 0 }),
+      (f) => ({ ...f, layer: FURNITURE, bias: CUP_BIAS }),
     ),
   );
   // The dark liquid: a square surface at half height, its plane tilted against
@@ -300,7 +333,9 @@ function cupFaces(cx, t) {
 // A folded-open cream newspaper draped over the headrest of the -Z seat at
 // row 2.5: the spread lies on the headrest, the printed page hangs towards the
 // lens, and its free edge lifts and settles on the draught. The print stays
-// clear of the seat back's tested centre at y = 33.9.
+// clear of the seat back's tested centre at y = 33.9, and it is bound to the
+// moving page: every printed line sits at its rest height plus the fraction of
+// the page it covers times the lift, so nothing floats when the hem rises.
 function paperFaces(cx, t) {
   const lift = pageLift(t);
   const faces = [
@@ -320,15 +355,24 @@ function paperFaces(cx, t) {
     },
   ];
   // The print, a shade in front of the page: masthead, two rules, two columns
-  // and a picture block.
+  // of narrow lines with ragged ends, a picture block and the central crease.
   const px = cx + PAPER_X - 0.046;
-  const print = (ya, yb, za, zb, colour) => faces.push(quadYZ(px, ya, yb, za, zb, colour, 3));
+  const v = (y) => (PAPER_TOP - y) / (PAPER_TOP - PAPER_HEM);
+  const print = (ya, yb, za, zb, colour, bias = 3) =>
+    faces.push(quadYZ(px, ya + v(ya) * lift, yb + v(yb) * lift, za, zb, colour, bias));
   print(34.52, 34.61, -1.27, -0.73, INK_C); // masthead
   print(34.495, 34.51, -1.27, -0.73, INK_C); // rule under the masthead
-  print(34.28, 34.47, -1.27, -1.1, INK_C); // left column
-  print(34.28, 34.47, -0.9, -0.73, INK_C); // right column
-  print(34.3, 34.45, -1.06, -0.94, PIC_C); // picture block
   print(34.26, 34.275, -1.27, -0.73, INK_C); // rule above the columns
+  // The two columns: ten rows of narrow ink lines each, their lengths varying
+  // so the column ends are ragged.
+  for (let i = 0; i < 10; i++) {
+    const ya = 34.28 + i * 0.019;
+    const yb = ya + 0.009;
+    print(ya, yb, -1.27, -1.27 + 0.17 * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(i * 2.4 + 0.7))), INK_C);
+    print(ya, yb, -0.9, -0.9 + 0.17 * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(i * 2.4 + 1.9))), INK_C);
+  }
+  print(34.3, 34.45, -1.06, -0.94, PIC_C); // picture block
+  print(34.24, 34.62, -1.004, -0.996, CREASE_C, 4); // the central crease
   return faces;
 }
 

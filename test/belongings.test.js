@@ -23,6 +23,7 @@ import { sceneFaces, renderFrame, FPS } from '../src/scene.js';
 import { coachX, cameraAt } from '../src/timeline.js';
 import { createBuffer } from '../src/buffer.js';
 import { project } from '../src/camera.js';
+import { drawFaces } from '../src/render3d.js';
 
 // The face centre of a cabin face.
 function centre(f) {
@@ -142,8 +143,9 @@ test('the coat swings 0.2 s behind the straps', () => {
   );
   assert.equal(body.length, 1, 'the coat body is not where it should be');
   const c = centre(body[0]);
-  // The body hangs 0.705 m below the hook and 0.12 m in front of it.
-  const dy = -0.705;
+  // The body hangs from the shoulder line: its centre sits 0.845 m below the
+  // hook and 0.12 m in front of it.
+  const dy = -0.845;
   const dz = -0.12;
   const pred = (a) => 1.5 + dy * Math.sin(a) + dz * Math.cos(a);
   assert.ok(Math.abs(c[2] - pred(coatAngle(tStar))) < 0.01, 'the coat does not swing at the lagged angle');
@@ -200,6 +202,40 @@ test('the liquid surface tilts against the roll', () => {
   assert.ok(spread > 0.05, `the liquid barely tilts (${spread})`);
 });
 
+test('the cup projects in front of the tabletop at 26.2 s', () => {
+  const t = 26.2;
+  const cx = coachX(t);
+  // The cup's own faces carry a positive bias, about two metres, so the painter
+  // puts them in front of the tabletop they stand on.
+  const built = belongingsFaces(cx, t);
+  const cup = inBox(built, cx + 0.02, cx + 0.18, 33.8, 34.0, 1.0, 1.2);
+  const biased = cup.filter((f) => f.bias >= 1);
+  assert.ok(biased.length >= 12, 'the cup is not biased in front of the table');
+  // The projected pixels: with the face-id map on, the face seen at the cup's
+  // own projected centre is a cup face, not the tabletop behind it.
+  const w = 320;
+  const h = 180;
+  const cam = cameraAt(t * FPS, w, h);
+  const scene = sceneFaces(t, true);
+  const buf = createBuffer(w, h);
+  const ids = new Uint16Array(w * h);
+  drawFaces(buf, cam, scene, null, ids);
+  const cupIds = new Set();
+  scene.forEach((f, i) => {
+    const c = centre(f);
+    if (c[0] >= cx + 0.02 && c[0] <= cx + 0.18 && c[1] >= 33.8 && c[1] <= 34.0 && c[2] >= 1.0 && c[2] <= 1.2) {
+      cupIds.add(i + 1);
+    }
+  });
+  assert.ok(cupIds.size >= 12, 'the cup did not reach the scene');
+  const q = project(cam, [cx + 0.1, 33.885, 1.1]);
+  assert.ok(q, 'the cup is behind the lens at 26.2 s');
+  const px = Math.round(q.x);
+  const py = Math.round(q.y);
+  assert.ok(px >= 0 && px < w && py >= 0 && py < h, 'the cup is off-screen at 26.2 s');
+  assert.ok(cupIds.has(ids[py * w + px]), 'the cup is not the face seen at its own projected pixels');
+});
+
 test('the newspaper page lifts and settles on the draught', () => {
   assert.equal(PAGE_LIFT, 0.09);
   // Bounded, reaches the full lift and settles back, smoothly.
@@ -237,6 +273,21 @@ test('the newspaper page lifts and settles on the draught', () => {
   const y1 = pageAt(t1);
   const y2 = pageAt(t2);
   assert.ok(Math.abs(y2 - y1 - (lift2 - lift1) / 2) < 0.005, 'the page does not rise with the lift');
+  // The print is bound to the moving page: the central crease's lower end sits
+  // well down the page and rises with the lift, so nothing floats when the hem
+  // lifts. Its rise is a fraction of the lift, between a half and the whole.
+  const creaseLow = (t) => {
+    const cx = coachX(t);
+    const cs = inBox(cabinFaces(t, true), cx + 1.95, cx + 1.96, 34.2, 34.7, -1.01, -0.99).filter(
+      (f) => f.layer === 4 && f.bias === 4,
+    );
+    assert.equal(cs.length, 1, 'the central crease is not where it should be');
+    return Math.min(...cs[0].pts.map((p) => p[1]));
+  };
+  const cl1 = creaseLow(t1);
+  const cl2 = creaseLow(t2);
+  assert.ok(cl2 - cl1 > 0.5 * (lift2 - lift1), 'the print does not move with the page');
+  assert.ok(cl2 - cl1 <= lift2 - lift1 + 1e-9, 'the print moves further than the page');
   // The seat back's tested centre at y = 33.9 stays uncovered: the hanging
   // page's lowest point never dips into the seat back's region.
   const cx = coachX(29);
