@@ -154,30 +154,66 @@
       }
     }
 
-    let filmShown = false;
+    // The video sources to offer, in the order the browser tries them. The
+    // typed codecs let the browser skip what it cannot decode: an in-app
+    // browser without H.264 falls through to the WebM. avc1.640020 is the
+    // High-profile Level-3.2 stream the join writes; vp9 is the fallback.
+    const VIDEO_SOURCES = [
+      { url: '/out/film.mp4', type: 'video/mp4; codecs="avc1.640020"', name: 'film.mp4' },
+      { url: '/out/film.webm', type: 'video/webm; codecs="vp9"', name: 'film.webm' },
+    ];
+
+    // The persistent player, built once: rebuilding it on every poll would
+    // restart the film. keys remembers which sources are in it, so the
+    // elements are only touched when the set of files on disk changes.
+    let filmPlayer = null;
 
     async function renderFilm(stats) {
       const el = $('film');
-      const has = await exists('/out/film.mp4');
-      if (!has) {
-        filmShown = false;
+      // Detect locally which of the video files are present.
+      const present = [];
+      for (const source of VIDEO_SOURCES) {
+        if (await exists(source.url)) present.push(source);
+      }
+      if (present.length === 0) {
+        filmPlayer = null;
         el.classList.add('quiet');
         el.textContent = 'No film yet.';
         return;
       }
       el.classList.remove('quiet');
-      if (!filmShown) {
-        // Built once; rebuilding it on every poll would restart the film.
+      if (!filmPlayer) {
         el.textContent = '';
         const video = document.createElement('video');
         video.controls = true;
-        video.src = '/out/film.mp4';
+        video.setAttribute('playsinline', '');
         const note = document.createElement('div');
         note.className = 'note';
-        el.append(video, note);
-        filmShown = true;
+        const links = document.createElement('div');
+        links.className = 'note';
+        el.append(video, note, links);
+        filmPlayer = { video, note, links, keys: '' };
       }
-      const note = el.querySelector('.note');
+      const { video, note, links } = filmPlayer;
+      const keys = present.map((s) => s.url).join(',');
+      if (keys !== filmPlayer.keys) {
+        filmPlayer.keys = keys;
+        video.textContent = '';
+        links.textContent = '';
+        for (const source of present) {
+          const tag = document.createElement('source');
+          tag.src = source.url;
+          tag.type = source.type;
+          video.append(tag);
+          const a = document.createElement('a');
+          a.href = source.url;
+          a.textContent = source.name;
+          links.append(a, ' ');
+        }
+        // Only a changed set of files reloads the player; an unchanged poll
+        // leaves whatever is playing alone.
+        video.load();
+      }
       const frames = stats && typeof stats === 'object' ? stats.frames : null;
       const total = frames ? Number(frames.total) : NaN;
       note.textContent = Number.isFinite(total)

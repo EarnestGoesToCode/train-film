@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // CLI: renders frames of the film to PNG files. Node only.
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { createBuffer } from './src/buffer.js';
@@ -28,6 +28,69 @@ export const STILL_SECONDS = [0, 7, 17, 24];
 
 export function stillFrames() {
   return [...STILL_SECONDS.map((s) => Math.round(s * FPS)), FRAMES - 1];
+}
+
+// The ffmpeg arguments that join the PNG frames into the H.264 film. Pure:
+// returns the argument list, runs nothing. +faststart moves the index to the
+// front of the file so the browser can start playing before it has downloaded
+// the whole film. The frame count bounds the join to this film: stale frames
+// beyond FRAMES left in the output folder from an earlier, longer run are
+// ignored.
+export function mp4Args(outDir) {
+  return [
+    '-y',
+    '-framerate',
+    String(FPS),
+    '-i',
+    path.join(outDir, 'frame-%04d.png'),
+    '-c:v',
+    'libx264',
+    '-pix_fmt',
+    'yuv420p',
+    '-crf',
+    '18',
+    '-frames:v',
+    String(FRAMES),
+    '-movflags',
+    '+faststart',
+    path.join(outDir, 'film.mp4'),
+  ];
+}
+
+// The ffmpeg arguments for the optional VP9 WebM fallback, from the same PNG
+// frames at the same rate and length. Pure: returns the argument list. Some
+// in-app browsers cannot decode the H.264 MP4, so the dashboard offers this
+// as the second source. -b:v 0 with -crf puts the encoder in constant-rate
+// factor mode, which is what VP9 wants.
+export function webmArgs(outDir) {
+  return [
+    '-y',
+    '-framerate',
+    String(FPS),
+    '-i',
+    path.join(outDir, 'frame-%04d.png'),
+    '-frames:v',
+    String(FRAMES),
+    '-c:v',
+    'libvpx-vp9',
+    '-row-mt',
+    '1',
+    '-threads',
+    '6',
+    '-tile-columns',
+    '2',
+    '-deadline',
+    'good',
+    '-cpu-used',
+    '4',
+    '-crf',
+    '25',
+    '-b:v',
+    '0',
+    '-pix_fmt',
+    'yuv420p',
+    path.join(outDir, 'film.webm'),
+  ];
 }
 
 // Builds the progress record the dashboard reads (tickets/T-028-dashboard.md).
@@ -148,28 +211,7 @@ function main() {
       console.log('ffmpeg not found on PATH; skipping film join');
       process.exit(0);
     }
-    const join = spawnSync(
-      'ffmpeg',
-      [
-        '-y',
-        '-framerate',
-        String(FPS),
-        '-i',
-        path.join(outDir, 'frame-%04d.png'),
-        '-c:v',
-        'libx264',
-        '-pix_fmt',
-        'yuv420p',
-        '-crf',
-        '18',
-        // Bound the join to the film: stale frames beyond FRAMES left in
-        // the output folder from an earlier, longer run are ignored.
-        '-frames:v',
-        String(FRAMES),
-        path.join(outDir, 'film.mp4'),
-      ],
-      { stdio: 'inherit' }
-    );
+    const join = spawnSync('ffmpeg', mp4Args(outDir), { stdio: 'inherit' });
     if (join.status !== 0) {
       console.error('ffmpeg failed to join the frames');
       process.exit(1);
@@ -179,6 +221,31 @@ function main() {
     // still read film: false.
     writeProgress(FRAMES, { done: true, film: true });
     console.log(path.join(outDir, 'film.mp4'));
+
+    // The optional VP9 WebM fallback. It is dropped before anything else so a
+    // re-render can never leave a stale one behind: after this point the file
+    // either matches this render or does not exist. A missing encoder or a
+    // failed encode keeps the valid MP4 and only warns.
+    const webmFile = path.join(outDir, 'film.webm');
+    rmSync(webmFile, { force: true });
+    const encoders = spawnSync('ffmpeg', ['-hide_banner', '-encoders'], {
+      encoding: 'utf8',
+    });
+    if (
+      encoders.error ||
+      encoders.status !== 0 ||
+      !/libvpx-vp9/.test(encoders.stdout ?? '')
+    ) {
+      console.warn('ffmpeg has no libvpx-vp9 encoder; skipping the WebM fallback');
+    } else {
+      const webm = spawnSync('ffmpeg', webmArgs(outDir), { stdio: 'inherit' });
+      if (webm.status !== 0) {
+        console.warn('the optional WebM encode failed; keeping the MP4');
+        rmSync(webmFile, { force: true });
+      } else {
+        console.log(webmFile);
+      }
+    }
   }
 }
 
