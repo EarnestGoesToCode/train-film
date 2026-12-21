@@ -33,7 +33,9 @@ const PEAK_ROCK = [64, 78, 100]; // darker body so the caps read as light
 // at slightly different angles instead of reading as a flat checkerboard.
 const RIDGE_SNOW = [236, 245, 253];
 const RIDGE_DARK = [58, 72, 96];
-const BANK_SNOW = [150, 172, 202]; // toned so the up-facing bank stays cold
+// Scaled by ~0.65 from [150,172,202]: the up-facing bank stays cold without
+// the cyan glare.
+const BANK_SNOW = [98, 112, 131];
 const RETURN_ROCK = [46, 58, 78]; // shadowed slate for the closing return
 function scaled(c, k) {
   return [c[0] * k, c[1] * k, c[2] * k];
@@ -312,22 +314,33 @@ function ledgeFaces() {
 }
 
 // Two or more receding layers of continuous jagged snow ridgelines. Each layer
-// is one ridgeline sampled every ~12 m across x=-900..850, its summit joined to
-// its neighbours, elevation from three noise frequencies, and its slope broken
-// into angular light/dark snow facets that descend irregular distances. Kept
-// below the visible moon's elevation so they never cover it at t=0.
+// is one ridgeline sampled every ~12 m across x=-900..850. Every column is a
+// shared triple of vertices — foot (y=0, z=L.z-65), snowline (y=h*snowFracAt(x),
+// z=L.z-23+noise*12) and crest (y=h, z=L.z) — and neighbouring columns are
+// joined by triangles: dark rock under the snowline, snow above. The snowline
+// and the column x both wander (the x by up to 8 m), so the snow/rock boundary
+// and the facet edges are real diagonals in 3D and the slope normals light them
+// instead of a flat checkerboard. Shared edges reuse the very same vertex
+// arrays, so adjacent columns meet without holes. Kept below the visible moon's
+// elevation so they never cover it at t=0.
 function ridgeFaces() {
   const faces = [];
   const layers = [
-    { z: 190, hMin: 80, hMax: 128, seed: 11 },
-    { z: 400, hMin: 95, hMax: 168, seed: 22 },
+    { z: 190, hMin: 40, hMax: 115, seed: 11 },
+    { z: 400, hMin: 65, hMax: 165, seed: 22 },
     { z: 620, hMin: 115, hMax: 205, seed: 33 },
   ];
-  const F = 4; // facets down each slope
   for (const L of layers) {
     const step = 12;
+    // Column x: a 12 m grid jittered by up to 8 m with smooth noise, kept at
+    // least 2 m apart so no column folds past its neighbour. The jitter breaks
+    // the regular vertical rectangles of a plain grid.
     const xs = [];
-    for (let x = -900; x <= 850; x += step) xs.push(x);
+    for (let x = -900; x <= 850; x += step) {
+      const jitter = (vnoise(x * 0.05, L.seed + 7) - 0.5) * 16;
+      const prev = xs.length ? xs[xs.length - 1] : -Infinity;
+      xs.push(Math.max(x + jitter, prev + 2));
+    }
     // Elevation from three frequencies: a ridged low, a medium, a fine.
     const hAt = (x) => {
       const r1 = 1 - Math.abs(2 * vnoise(x * 0.004, L.seed) - 1);
@@ -336,48 +349,36 @@ function ridgeFaces() {
       const e = clamp(0.55 * r1 + 0.3 * n2 + 0.15 * n3, 0, 1);
       return L.hMin + (L.hMax - L.hMin) * e;
     };
-    const hs = xs.map(hAt);
-    // The snowline down each slope: where snow gives way to rock. It wanders
-    // with x (a ridged tongue) so the snow descends irregular distances instead
-    // of sitting at a fixed height, and one value per column keeps the boundary
-    // reading as a line rather than a checkerboard.
+    // The snowline fraction: a ridged tongue wandering with x, so the snow
+    // descends irregular distances down the slope.
     const snowFracAt = (x) => {
       const tongue = 1 - Math.abs(2 * vnoise(x * 0.02, L.seed + 9) - 1);
       return clamp(0.28 + 0.5 * tongue, 0.25, 0.82);
     };
-    for (let i = 0; i < xs.length - 1; i++) {
-      const xa = xs[i];
-      const xb = xs[i + 1];
-      const ha = hs[i];
-      const hb = hs[i + 1];
-      const fa = snowFracAt(xa);
-      for (let j = 0; j < F; j++) {
-        // Angular facet boundaries, perturbed per column so the light/dark
-        // edges are slanted.
-        const pa = j / F + 0.06 * (vnoise(i * 0.7 + j, L.seed + 5) - 0.5);
-        const pb = (j + 1) / F + 0.06 * (vnoise((i + 1) * 0.7 + j + 1, L.seed + 5) - 0.5);
-        const ca = clamp(pa, 0, 1);
-        const cb = clamp(pb, ca, 1);
-        const ya0 = ca * ha;
-        const ya1 = cb * ha;
-        const yb0 = ca * hb;
-        const yb1 = cb * hb;
-        const mid = (ca + cb) / 2;
-        const v = hash2(i * 13 + j, L.seed + 3);
-        const colour =
-          mid > fa
-            ? scaled(RIDGE_SNOW, 0.88 + 0.24 * v)
-            : scaled(RIDGE_DARK, 0.8 + 0.4 * v);
-        faces.push({
-          pts: [
-            [xa, ya0, L.z],
-            [xa, ya1, L.z],
-            [xb, yb1, L.z],
-            [xb, yb0, L.z],
-          ],
-          colour,
-        });
-      }
+    // One shared vertex triple per column.
+    const cols = xs.map((x) => {
+      const h = hAt(x);
+      return {
+        foot: [x, 0, L.z - 65],
+        snow: [x, h * snowFracAt(x), L.z - 23 + vnoise(x * 0.035 + 4.4, L.seed + 13) * 12],
+        crest: [x, h, L.z],
+      };
+    });
+    // Each neighbouring pair is joined by four triangles, wound so every
+    // normal points up and towards the camera: two dark under the snowline,
+    // two snowy above.
+    for (let i = 0; i < cols.length - 1; i++) {
+      const A = cols[i];
+      const B = cols[i + 1];
+      const v = hash2(i * 13, L.seed + 3);
+      const dark = scaled(RIDGE_DARK, 0.8 + 0.4 * v);
+      const snow = scaled(RIDGE_SNOW, 0.88 + 0.24 * hash2(i * 13 + 1, L.seed + 3));
+      faces.push(
+        { pts: [A.foot, A.snow, B.snow], colour: dark },
+        { pts: [A.foot, B.snow, B.foot], colour: dark },
+        { pts: [A.snow, A.crest, B.snow], colour: snow },
+        { pts: [A.crest, B.crest, B.snow], colour: snow },
+      );
     }
   }
   return faces;
