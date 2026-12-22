@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-032: Make Night Train comparisons reproducible on a clean checkout
 
