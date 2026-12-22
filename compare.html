@@ -23,8 +23,8 @@
       display: flex;
       flex-direction: column;
       align-items: center;
-      gap: 16px;
-      padding: 20px 16px 36px;
+      gap: 12px;
+      padding: 14px 16px 18px;
     }
     header {
       width: min(100%, 1060px);
@@ -65,11 +65,16 @@
       width: min(100%, 1060px);
       display: flex;
       flex-direction: column;
-      gap: 12px;
+      gap: 10px;
     }
     #stage {
       position: relative;
-      width: 100%;
+      /* At laptop widths the whole page — header, frame, controls and
+         strip — must sit above the fold, so the frame's width is capped
+         by the viewport height minus the ~230px the rest of the page
+         needs, and it stays centred with the wider controls below it. */
+      width: min(100%, max(280px, calc((100vh - 230px) * 16 / 9)));
+      margin-inline: auto;
       aspect-ratio: 16 / 9;
       background: #000;
       border: 1px solid var(--line);
@@ -154,6 +159,7 @@
       color: var(--amber);
       border-color: rgba(217, 166, 72, 0.45);
     }
+    .corner[hidden] { display: none; }
     #waiting {
       position: absolute;
       left: 50%;
@@ -199,6 +205,12 @@
       min-width: 140px;
       accent-color: var(--amber);
     }
+    .info-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 18px;
+    }
     .info {
       font-family: var(--mono);
       font-size: 12px;
@@ -211,6 +223,14 @@
       gap: 8px;
       overflow-x: auto;
       padding: 3px 2px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line) transparent;
+    }
+    #strip::-webkit-scrollbar { height: 8px; }
+    #strip::-webkit-scrollbar-track { background: transparent; }
+    #strip::-webkit-scrollbar-thumb {
+      background: var(--line);
+      border-radius: 4px;
     }
     .thumb {
       flex: 0 0 auto;
@@ -270,8 +290,8 @@
       <img id="before-img" alt="The original frame">
       <div id="after-layer"><img id="after-img" alt="The V2 frame"></div>
       <div id="divider"><div id="grip"></div></div>
-      <span class="corner corner-original">Original</span>
-      <span class="corner corner-v2">V2</span>
+      <span class="corner corner-original" id="corner-original">Original</span>
+      <span class="corner corner-v2" id="corner-v2">V2</span>
       <div id="waiting" hidden>Waiting for the V2 render — run node tools/compare.js</div>
     </div>
     <div id="controls">
@@ -283,8 +303,10 @@
       <input id="wipe-range" type="range" min="0" max="100" step="1" value="50"
              aria-label="Wipe position between the original and the V2 frame">
     </div>
-    <div class="info" id="meta">No V2 manifest yet</div>
-    <div class="info" id="now"></div>
+    <div class="info-row">
+      <span class="info" id="meta">No V2 manifest yet</span>
+      <span class="info" id="now"></span>
+    </div>
     <div id="strip-row">
       <button id="prev" class="nav" type="button" aria-label="Previous frame">‹</button>
       <div id="strip"></div>
@@ -321,6 +343,8 @@
     const meta = document.getElementById('meta');
     const now = document.getElementById('now');
     const waiting = document.getElementById('waiting');
+    const cornerOriginal = document.getElementById('corner-original');
+    const cornerV2 = document.getElementById('corner-v2');
     const modeButtons = {
       original: document.getElementById('mode-original'),
       split: document.getElementById('mode-split'),
@@ -361,6 +385,10 @@
       afterLayer.style.clipPath = `inset(0 0 0 ${clip}%)`;
       divider.style.left = `${state.pct}%`;
       divider.hidden = state.mode !== 'split';
+      // In a full view the opposite label would misidentify the picture,
+      // so it is hidden; the split shows both.
+      cornerOriginal.hidden = state.mode === 'v2';
+      cornerV2.hidden = state.mode === 'original';
       for (const [name, button] of Object.entries(modeButtons)) {
         button.setAttribute('aria-pressed', String(state.mode === name));
       }

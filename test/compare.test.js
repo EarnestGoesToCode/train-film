@@ -235,3 +235,20 @@ test('the heading names the film, the renderer and the way back', () => {
   assert.ok(compareHtml.includes('Renderer V2'));
   assert.match(compareHtml, /href="\/dashboard\.html"/);
 });
+
+test('the stage is capped by the viewport height so the strip stays above the fold', () => {
+  assert.match(
+    compareHtml,
+    /width: min\(100%, max\(\d+px, calc\(\(100vh - \d+px\) \* 16 \/ 9\)\)\)/,
+    'the frame width must be limited by the viewport height',
+  );
+  assert.match(compareHtml, /margin-inline: auto/, 'the capped frame stays centred');
+});
+
+test('a full view hides the corner label of the other picture', () => {
+  assert.ok(compareHtml.includes('id="corner-original"'));
+  assert.ok(compareHtml.includes('id="corner-v2"'));
+  assert.match(compareHtml, /cornerOriginal\.hidden = state\.mode === 'v2'/);
+  assert.match(compareHtml, /cornerV2\.hidden = state\.mode === 'original'/);
+  assert.match(compareHtml, /\.corner\[hidden\] \{ display: none; \}/);
+});
