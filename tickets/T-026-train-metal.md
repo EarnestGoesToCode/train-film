@@ -22,3 +22,6 @@ node --test test/enamel.test.js test/train-finish.test.js test/crossing.test.js
 
 ## Notes from the director
 The locomotive in V1 looks like a flat blue rectangle. Aim for visible highlights and depth, especially its leading end. Keep tool output short. Commit once targeted tests pass. The dispatcher runs the full suite.
+
+### Send-back 1
+Your enamel.js is committed, but train.js and test/enamel.test.js are untouched. Complete only that integration and test now. Use at most 2 short reads before editing. Read via sed -n '159,173p;252,270p;290,305p;327,340p;373,398p;452,459p;484,510p' src/train.js and grep exports in enamel.js. Edit immediately. Use 6 spans for shoulders, 24-sided wheel discs, use existing suspension, add a circular lamp and rounded nose and connect the wallBands/steel/enamel helpers. Face properties pts, colour, normals, surface. Test actual trainFaces at t=13 ±1/60 and material response. No baseline or further exploration, do not read other modules. Only inspect errors on failing targeted tests. Commit promptly. The dispatcher will run the suite.
