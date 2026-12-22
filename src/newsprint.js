@@ -82,7 +82,10 @@ export function sheetSurface(lift) {
     if (fade > 0.004) {
       // The DAILY masthead: small block letters on the paper.
       if (y <= MAST_TOP && y >= MAST_TOP - LETTER_H * PX && z >= MAST_ZL && z <= MAST_ZL + WORD_W * PX) {
-        const col = Math.floor((z - MAST_ZL) / PX);
+        // Column 0 sits at the largest z: the camera looks along +X, so
+        // screen-right is decreasing z, and the word must read DAILY from the
+        // largest z to the smallest.
+        const col = Math.floor((MAST_ZL + WORD_W * PX - z) / PX);
         const row = Math.floor((MAST_TOP - y) / PX);
         if (col >= 0 && col < WORD_W && row >= 0 && row < LETTER_H) {
           const letter = Math.floor(col / (LETTER_W + LETTER_GAP));

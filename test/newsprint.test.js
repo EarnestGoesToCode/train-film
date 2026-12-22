@@ -24,7 +24,9 @@ const PAPER_TOP = 34.64;
 const PX = 0.006;
 const MAST_TOP = 34.618;
 const MAST_ZL = -1.087;
-const px = (col) => MAST_ZL + (col + 0.5) * PX;
+// Column 0 sits at the largest z: the camera looks along +X, so screen-right
+// is decreasing z and DAILY must read from the largest z to the smallest.
+const px = (col) => MAST_ZL + 29 * PX - (col + 0.5) * PX;
 const py = (row) => MAST_TOP - (row + 0.5) * PX;
 
 // The centre of a face.
@@ -76,6 +78,27 @@ test('the DAILY masthead is small block letters on the paper', () => {
   // well clear of the edges.
   assert.ok(MAST_ZL > -1.3 + 0.1 && MAST_ZL + 29 * PX < -0.7 - 0.1, 'the word fits the page');
   assert.ok(MAST_TOP < PAPER_TOP && MAST_TOP - 7 * PX > PAPER_HEM, 'the word sits high on the page');
+});
+
+test('the masthead reads DAILY left to right, not mirror-written', () => {
+  for (const t of TIMES) {
+    const s = sheetSurface(pageLift(t));
+    const cx = coachX(t);
+    const n = [-1, 0, 0];
+    // The camera looks along +X, so screen-right is decreasing world z: the
+    // word must read from the largest z (D) to the smallest (Y).
+    assert.ok(px(0) > px(24), 'D sits at the larger z, Y at the smaller');
+    // D is left-right asymmetric: its left stem is solid ink down the letter,
+    // its top-right corner is open paper. Mirror-writing would put the stem at
+    // the smaller z and ink the top-right corner, so these pin the orientation.
+    const stemZ = px(0);
+    const cornerZ = px(4);
+    assert.ok(stemZ > cornerZ, 'the stem is at the larger z of the letter');
+    const stem = s(PAPER_C, [cx + 2.0, py(3), stemZ], n, 1.98);
+    const corner = s(PAPER_C, [cx + 2.0, py(0), cornerZ], n, 1.98);
+    assert.ok(stem[0] < 60 && stem[1] < 60 && stem[2] < 60, 'the D stem is ink');
+    assert.ok(corner[0] > 190, 'the D top-right corner is open paper');
+  }
 });
 
 test('the solid masthead rectangle is gone', () => {
