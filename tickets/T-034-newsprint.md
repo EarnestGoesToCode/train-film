@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-034: Fix the newspaper and magazine pocket layering in the final shot
 
