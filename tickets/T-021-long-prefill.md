@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-021: Let the benchmark wait for full 128K prompts
 
