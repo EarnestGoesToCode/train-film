@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-033: Warm reflected light, wood grain and shadows inside the carriage
 
