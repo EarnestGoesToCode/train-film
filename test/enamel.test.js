@@ -174,6 +174,35 @@ test('the nose is rounded with smooth enamel normals', () => {
   }
 });
 
+test('no original square corners survive at 13 s', () => {
+  const faces = trainFaces(T);
+  const nx = noseX(T);
+  // The nose used to end in a square vertex at (nx, *, -HALF_W) and the cab
+  // roof in one at (36.4, *, -1.1); the trims and the rolls must leave none.
+  let noseCorner = 0;
+  let cabCorner = 0;
+  for (const f of faces) {
+    for (const p of f.pts) {
+      if (Math.abs(p[0] - nx) < 1e-6 && Math.abs(p[2] + HALF_W) < 1e-6) noseCorner++;
+      if (Math.abs(p[1] - 36.4) < 1e-6 && Math.abs(p[2] + 1.1) < 1e-6) cabCorner++;
+    }
+  }
+  assert.equal(noseCorner, 0, 'a square nose corner vertex survives');
+  assert.equal(cabCorner, 0, 'a square cab-roof corner vertex survives');
+  // The rolls are present, not the corners deleted: the cab roof's roll turns
+  // from the top (normal +Y) down the side (normal -Z), six smooth faces.
+  const cab = faces.filter(
+    (f) =>
+      f.normals &&
+      f.pts.every(
+        (p) => p[1] >= 36.2 && p[1] <= 36.41 && p[2] >= -1.15 && p[2] <= -0.9,
+      ),
+  );
+  assert.ok(cab.length >= 6, `only ${cab.length} cab roof roll faces`);
+  const distinct = new Set(cab.flatMap((f) => f.normals.map(normalKey)));
+  assert.ok(distinct.size >= 6, `the cab roof is flat: only ${distinct.size} distinct normals`);
+});
+
 // --- the material response ---
 
 test('the enamel and steel surfaces respond to view, normal and anchor', () => {
