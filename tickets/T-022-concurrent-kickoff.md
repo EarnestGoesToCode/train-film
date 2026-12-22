@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-022: Document the proven concurrent worker workflow
 
