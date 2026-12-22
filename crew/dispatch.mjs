@@ -8,6 +8,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { analyzeLog, checkLocalOllama, shouldRetryStartup } from './discovery.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const MODEL = 'ollama/qwen4:35b-a3b';
@@ -43,7 +44,13 @@ function findOpencode() {
   return found || die('OpenCode not found: install the OpenCode app');
 }
 const opencode = findOpencode();
-try { await fetch('http://127.0.0.1:11434/api/version'); } catch { die('Ollama is not running: brew services start ollama'); }
+// Bounded readiness check (T-019): tags, exact model, /api/show — the local
+// server can answer 500 for a few milliseconds while OpenCode discovers it.
+const ready = await checkLocalOllama();
+if (!ready.ok) {
+  if (ready.missingModel) die(`Ollama is up but ${ready.detail}`);
+  die(`Local Ollama is not ready (${ready.endpoint} -> ${ready.status}: ${ready.detail}): brew services start ollama`);
+}
 
 const state = path.join(ROOT, '.crew', worker);
 fs.mkdirSync(path.join(state, 'logs'), { recursive: true });
@@ -83,21 +90,49 @@ ${ticket}`;
 
 const start = git(tree, 'rev-parse', 'HEAD').out;
 const t0 = Date.now();
-const log = path.join(state, 'logs', `${id}-${new Date(t0).toISOString().replace(/[:.]/g, '-')}.jsonl`);
-const logFd = fs.openSync(log, 'w');
-const child = spawn(opencode, ['run', '--standalone', '--agent', 'worker', '--model', MODEL, '--format', 'json',
-  '--title', `${id} ${worker}`, prompt], { cwd: tree, env, stdio: ['ignore', logFd, logFd], detached: true });
-const stop = () => { try { process.kill(-child.pid, 'SIGTERM'); } catch {} };
-let timedOut = false;
-const timer = setTimeout(() => { timedOut = true; stop(); }, MINUTES * 60000);
-for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { stop(); process.exit(130); });
-const code = await new Promise((r) => { child.on('close', r); child.on('error', () => r(127)); });
-clearTimeout(timer);
+const deadline = t0 + MINUTES * 60000; // one total cap across all attempts
+let child = null;
+let signalled = false;
+const stop = () => { try { if (child) process.kill(-child.pid, 'SIGTERM'); } catch {} };
+for (const s of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(s, () => { signalled = true; stop(); process.exit(130); });
+
+// One standalone start; each attempt keeps its own log as evidence.
+async function runAttempt(n) {
+  const log = path.join(state, 'logs', `${id}-${new Date().toISOString().replace(/[:.]/g, '-')}-a${n}.jsonl`);
+  const logFd = fs.openSync(log, 'w');
+  const ch = spawn(opencode, ['run', '--standalone', '--agent', 'worker', '--model', MODEL, '--format', 'json',
+    '--title', `${id} ${worker}`, prompt], { cwd: tree, env, stdio: ['ignore', logFd, logFd], detached: true });
+  child = ch;
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; stop(); }, Math.max(1, deadline - Date.now()));
+  const r = await new Promise((res) => { ch.on('close', (code) => res(code ?? 127)); ch.on('error', () => res(127)); });
+  clearTimeout(timer);
+  try { fs.closeSync(logFd); } catch {}
+  return { code: r, timedOut, log };
+}
+
+// OpenCode can race the local Ollama server at startup: an explicit
+// provider.no-route or "Unsupported package" before any work may be retried,
+// at most twice, inside the same total time cap. Never route elsewhere.
+let retries = 0, run = null;
+for (;;) {
+  run = await runAttempt(retries + 1);
+  if (signalled || run.timedOut || retries >= 2 || Date.now() >= deadline) break;
+  const { workOccurred, errorTexts } = analyzeLog(fs.readFileSync(run.log, 'utf8'));
+  if (!shouldRetryStartup({
+    retries, signalled, timedOut: run.timedOut, workOccurred,
+    headUnchanged: git(tree, 'rev-parse', 'HEAD').out === start,
+    clean: !git(tree, 'status', '--porcelain').out,
+    errorText: errorTexts.join('\n'),
+  })) break;
+  retries++;
+  console.error(`dispatch: startup error before any work, retry ${retries}/2: ${(errorTexts.at(-1) || '').slice(0, 120)}`);
+}
 
 // What the worker said last, and proof that only the local model was used.
 let said = '', steps = 0, cost = 0;
 const errors = [];
-for (const line of fs.readFileSync(log, 'utf8').split('\n')) {
+for (const line of fs.readFileSync(run.log, 'utf8').split('\n')) {
   let e; try { e = JSON.parse(line); } catch { continue; }
   if (e.type === 'text') said = e.part?.text || said;
   if (e.type === 'step_finish') { steps++; cost += e.part?.cost || 0; }
@@ -114,11 +149,12 @@ const commits = git(tree, 'log', '--oneline', `${start}..HEAD`).out;
 const changed = git(tree, 'diff', '--name-only', range).out.split('\n').filter(Boolean);
 const outside = changed.filter((f) => !allowed.includes(f));
 const dirty = git(tree, 'status', '--porcelain').out;
-const good = code === 0 && !timedOut && tests.status === 0 && commits && !outside.length && !dirty;
+const good = run.code === 0 && !run.timedOut && tests.status === 0 && commits && !outside.length && !dirty;
 
 console.log(`${id} ${worker}: ${good ? 'READY FOR REVIEW' : 'NEEDS ATTENTION'} (${Math.round((Date.now() - t0) / 60000)} min, ${steps} steps, ${MODEL}, API cost $${cost})`);
-if (timedOut) console.log(`Stopped after ${MINUTES} minutes.`);
-else if (code !== 0) console.log(`Worker exited with code ${code}.`);
+if (retries) console.log(`Startup retried ${retries} time(s) before any work (same total cap).`);
+if (run.timedOut) console.log(`Stopped after ${MINUTES} minutes.`);
+else if (run.code !== 0) console.log(`Worker exited with code ${run.code}.`);
 if (errors.length) console.log(`Error: ${errors.at(-1)}`);
 console.log(`Tests, run by this script: ${tests.status === 0 ? 'pass' : 'FAIL'} (${count('pass')} pass, ${count('fail')} fail)`);
 for (const n of failing.slice(0, 6)) console.log(`  failing: ${n}`);
@@ -127,5 +163,5 @@ console.log(`Diff: ${git(tree, 'diff', '--shortstat', range).out.trim() || 'empt
 if (outside.length) console.log(`FILES OUTSIDE THE TICKET: ${outside.join(', ')}`);
 if (dirty) console.log(`UNCOMMITTED:\n${dirty.split('\n').slice(0, 8).join('\n')}`);
 console.log(`Worker says: ${said.trim().slice(0, 900) || '(nothing)'}`);
-console.log(`Full log, only if needed: ${path.relative(ROOT, log)}`);
+console.log(`Full log, only if needed: ${path.relative(ROOT, run.log)}`);
 process.exit(good ? 0 : 1);
