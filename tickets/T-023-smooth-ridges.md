@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-023: Renderer V2 smooth shading and natural mountain ridges
 
