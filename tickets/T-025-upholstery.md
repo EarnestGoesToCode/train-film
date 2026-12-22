@@ -22,4 +22,6 @@ node --test test/rounded.test.js test/carriage.test.js test/belongings.test.js
 ```
 
 ## Notes from the director
-The smooth renderer is on another branch. Build geometry that also works with the existing renderer. Focus on visible curvature, contrast and depth in the nearest two seat backs. Do not change other modules. Commit promptly.
+### Send-back 1
+The first attempt read files for 90 minutes and wrote nothing. THIS REPLACES the geometry requirements above. T-023 now merged. Keep under 900 total faces. In src/rounded.js make ONE rounded convex YZ polygon at fixed X with 4 arc segments per corner, outward -X winding. Use a face.surface(rgb,pos,normal,depth,cam) callback on it for a soft bevel highlight and dark edge over ~.025m, via distance to edges in local YZ. Supply face.normals all [-1,0,0] to enable it. Do not add rings or cylinders. In src/cabin.js replace existing -X front shapes (back, ivory, pocket, padded inset and brass bar) with these, round the visible headrest silhouette too. Remove square corners protruding behind them. Don't touch sway.js if unnecessary. No need for any code outside these files. Keep existing tests intact. Add test/rounded.test.js for geometry, shading and actual cabin use across 3 successive times t=29,29+1/60,29+2/60. 
+FIRST action write src/rounded.js. Read only src/cabin.js lines 475–556 and 89–100 via sed. Then edit and test. No need to read renderer, mesh, timeline, tests, or other files. Do not explore or run a baseline. Limit total output to 3000 tokens. Commit promptly after the ticket command succeeds.
