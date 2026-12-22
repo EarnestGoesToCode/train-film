@@ -490,7 +490,7 @@ function seat(cx, lx, side, t) {
   });
   faces.push(roundedFace({
     x: x - 0.508, cy: 34.53, cz: zc, hy: 0.09, hz: 0.3, r: 0.035,
-    colour: IVORY, warm: true, layer: LAYER.FURNITURE, bias: 3,
+    colour: IVORY, warm: true, layer: LAYER.FURNITURE, bias: 3, material: 'ivory',
   }));
   // The fine warm piping along the cushion's aisle-side edge.
   const pz = zc - side * 0.425;
@@ -532,6 +532,7 @@ function seat(cx, lx, side, t) {
   faces.push(roundedFace({
     x: xb, cy: 33.92, cz: zc, hy: 0.32, hz: 0.35, r: 0.075,
     colour: strobeTint(SEAT_PANEL_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+    material: 'panel',
   }));
   // Four narrow seams dividing the panel into five channels.
   for (const sz of [-0.21, -0.07, 0.07, 0.21]) {
@@ -556,6 +557,7 @@ function seat(cx, lx, side, t) {
   faces.push(roundedFace({
     x: xb, cy: 34.3, cz: zc, hy: 0.03, hz: 0.35, r: 0.028, w: 0.02,
     colour: strobeTint(BRASS, x, t), warm: true, layer: LAYER.FURNITURE, bias: 3,
+    material: 'brass',
   }));
   faces.push(roundedFace({
     x: xb, cy: 34.262, cz: zc, hy: 0.006, hz: 0.34, r: 0.006, bevel: false,
