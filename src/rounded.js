@@ -7,6 +7,8 @@
 // renderer can use it; the face still carries a plain color for the
 // standard flat renderer.
 
+import { fabricShade } from './fabric.js';
+
 const SEG = 4; // arc samples per 90 degrees
 
 function arc(cy, cz, r, a0, a1, seg) {
@@ -74,9 +76,17 @@ export function roundedFace(o) {
   if (o.warm) face.warm = true;
   if (o.layer !== undefined) face.layer = o.layer;
   if (o.bias !== undefined) face.bias = o.bias;
+  if (o.material !== undefined) face.material = o.material;
   if (o.bevel !== false) {
     const rect = { cy: o.cy, cz: o.cz, hy: o.hy, hz: o.hz, r, w: o.w || 0.025 };
-    face.surface = (rgb, pos) => bevelShade(rgb, pos, rect);
+    face.surface = (rgb, pos, normal, depth) => {
+      // The fabric material first, then the bevel edge highlight on top, so
+      // the piping-style highlight survives the material's soft shading.
+      const lit = o.material
+        ? fabricShade(rgb, pos[1] - o.cy, pos[2] - o.cz, o.hy, o.hz, depth, o.material)
+        : rgb;
+      return bevelShade(lit, pos, rect);
+    };
   }
   return face;
 }
