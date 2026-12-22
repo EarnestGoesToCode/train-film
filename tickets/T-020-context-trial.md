@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-020: Local single versus paired Ollama throughput measurement
 
