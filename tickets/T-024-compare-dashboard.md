@@ -23,3 +23,6 @@ node --test test/compare.test.js test/dashboard.test.js
 
 ## Notes from the director
 Avoid extra files or features. Director will verify the live page and provide originals. Test only offline and commit.
+
+### Send-back 1
+At 1265×712 the strip is below the fold and selecting a thumbnail scrolls the top 115px off the image. For laptop widths fit header, complete 16:9 frame and controls + strip together (e.g. constrain stage width by viewport height minus ~230px, center it, keep wider strip, use compact single-line metadata, dark scrollbar). Original and V2 labels both stay visible in V2-only mode and misidentify the picture. Hide opposite label in each full mode, show both in split. Keep keyboard, touch and tests. No other changes.
