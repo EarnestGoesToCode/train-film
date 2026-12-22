@@ -9,6 +9,7 @@
 import { box } from './mesh.js';
 import { coachX } from './timeline.js';
 import { clipX0 } from './train.js';
+import { roundedFace } from './rounded.js';
 import { belongingsFaces } from './belongings.js';
 import { clamp, smoothstep } from './mathutil.js';
 import { mixColor } from './color.js';
@@ -449,24 +450,6 @@ function strobeTint(colour, centreX, t) {
 
 // --- the seats ---
 
-// A bevelled cap: a box whose top rectangle is inset from the bottom one on
-// all four sides, so the headrest reads rounded. 5 faces, wound outward.
-function capBevel(x0, x1, y0, y1, zc, hz, colour) {
-  const dx = 0.04;
-  const dy = 0.08;
-  const tx0 = x0 + dx;
-  const tx1 = x1 - dx;
-  const tz0 = zc - hz + dy;
-  const tz1 = zc + hz - dy;
-  return [
-    { pts: [[x1, y0, zc + hz], [x1, y0, zc - hz], [tx1, y1, tz0], [tx1, y1, tz1]], colour }, // +x
-    { pts: [[x0, y0, zc - hz], [x0, y0, zc + hz], [tx0, y1, tz1], [tx0, y1, tz0]], colour }, // -x
-    { pts: [[x0, y0, zc + hz], [x1, y0, zc + hz], [tx1, y1, tz1], [tx0, y1, tz0]], colour }, // +z
-    { pts: [[x1, y0, zc - hz], [x0, y0, zc - hz], [tx0, y1, tz0], [tx1, y1, tz1]], colour }, // -z
-    { pts: [[tx0, y1, tz1], [tx1, y1, tz1], [tx1, y1, tz0], [tx0, y1, tz0]], colour }, // +y
-  ];
-}
-
 // One seat: a dark plinth, a petrol teal cushion with fine warm piping, a
 // back, a bevelled headrest with an ivory antimacasars, wooden armrests, and
 // a soft grounding shadow on the floor. `side` is -1 (the -Z side) or +1; the
@@ -490,18 +473,25 @@ function seat(cx, lx, side, t) {
   // The back, outboard side, facing along X. Its -X face is the darker outer
   // frame the inset panel, seams, pocket and grab bar are detailed on below.
   faces.push(...box([x - 0.48, SEAT_TOP, zc - 0.44], [x - 0.28, 34.42, zc + 0.44], strobeTint(SEAT_FRAME_C, x, t)));
-  // The bevelled headrest and the antimacasars over it.
-  faces.push(...capBevel(x - 0.5, x - 0.24, 34.42, 34.64, zc, 0.4, strobed(SEAT_C)));
+  // The headrest: a soft rounded slab facing the lens, with the ivory cover
+  // over its top. The rounded front replaces the old square cap and cloth
+  // cards; its bevel highlight reads as tailored piping along the edge. The
+  // box behind is narrowed to 0.308 so its square corners hide inside the
+  // rounded silhouette's straight sides instead of poking past the curves.
+  faces.push(...box([x - 0.5, 34.42, zc - 0.308], [x - 0.24, 34.64, zc + 0.308], strobed(SEAT_C)));
+  faces.push(roundedFace({
+    x: x - 0.506, cy: 34.53, cz: zc, hy: 0.11, hz: 0.4, r: 0.09,
+    colour: strobed(SEAT_C), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
   faces.push({
     pts: [[x - 0.45, 34.645, zc + 0.3], [x - 0.29, 34.645, zc + 0.3], [x - 0.29, 34.645, zc - 0.3], [x - 0.45, 34.645, zc - 0.3]],
     colour: IVORY,
     warm: true,
   });
-  faces.push({
-    pts: [[x - 0.505, 34.44, zc + 0.3], [x - 0.505, 34.62, zc + 0.3], [x - 0.505, 34.62, zc - 0.3], [x - 0.505, 34.44, zc - 0.3]],
-    colour: IVORY,
-    warm: true,
-  });
+  faces.push(roundedFace({
+    x: x - 0.508, cy: 34.53, cz: zc, hy: 0.09, hz: 0.3, r: 0.035,
+    colour: IVORY, warm: true, layer: LAYER.FURNITURE, bias: 3,
+  }));
   // The fine warm piping along the cushion's aisle-side edge.
   const pz = zc - side * 0.425;
   faces.push({
@@ -524,9 +514,11 @@ function seat(cx, lx, side, t) {
     });
   }
   // The -X back face detail, a shade in front of the back so it paints over the
-  // frame: the inset panel with its 0.02 m piping, four narrow seams, the
-  // stitched magazine pocket and its stitch line, and the brass grab bar on two
-  // end mounts. Wound so every quad faces -X, towards the lens.
+  // frame: the rounded inset panel whose bevel highlight reads as piping and
+  // whose dark edge is the seam, four narrow channel seams, the rounded
+  // magazine pocket with its stitch line, and the rounded brass grab bar on two
+  // end mounts with a narrow dark shadow underneath. Wound so every shape
+  // faces -X, towards the lens.
   const xb = x - 0.486;
   const detail = (ya, yb, za, zb, colour, bias = 2) =>
     faces.push({
@@ -536,23 +528,39 @@ function seat(cx, lx, side, t) {
       layer: LAYER.FURNITURE,
       bias,
     });
-  // The lighter inset panel, then the fine warm piping around its edge.
-  detail(33.6, 34.24, zc - 0.35, zc + 0.35, SEAT_PANEL_C);
-  detail(34.22, 34.24, zc - 0.35, zc + 0.35, PIPING);
-  detail(33.6, 33.62, zc - 0.35, zc + 0.35, PIPING);
-  detail(33.62, 34.22, zc - 0.35, zc - 0.33, PIPING);
-  detail(33.62, 34.22, zc + 0.33, zc + 0.35, PIPING);
+  // The lighter inset panel, rounded, with its bevelled piping and dark seam.
+  faces.push(roundedFace({
+    x: xb, cy: 33.92, cz: zc, hy: 0.32, hz: 0.35, r: 0.075,
+    colour: strobeTint(SEAT_PANEL_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
   // Four narrow seams dividing the panel into five channels.
   for (const sz of [-0.21, -0.07, 0.07, 0.21]) {
     detail(33.62, 34.22, zc + sz - 0.006, zc + sz + 0.006, SEAM_C);
   }
   // The stitched dark magazine pocket at the foot of the back, and its thread.
-  detail(33.5, 33.8, zc - 0.28, zc + 0.28, POCKET_C);
+  faces.push(roundedFace({
+    x: xb, cy: 33.65, cz: zc, hy: 0.15, hz: 0.28, r: 0.05,
+    colour: strobeTint(POCKET_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
   detail(33.805, 33.82, zc - 0.26, zc + 0.26, STITCH_C, 3);
-  // The brass grab bar across the top, on two end mounts.
-  detail(34.25, 34.35, zc - 0.37, zc - 0.33, MOUNT_C);
-  detail(34.25, 34.35, zc + 0.33, zc + 0.37, MOUNT_C);
-  detail(34.27, 34.33, zc - 0.35, zc + 0.35, BRASS, 3);
+  // The brass grab bar across the top, on two rounded end mounts, with a narrow
+  // dark shadow underneath the bar.
+  faces.push(roundedFace({
+    x: xb, cy: 34.3, cz: zc - 0.35, hy: 0.05, hz: 0.02, r: 0.015,
+    colour: strobeTint(MOUNT_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
+  faces.push(roundedFace({
+    x: xb, cy: 34.3, cz: zc + 0.35, hy: 0.05, hz: 0.02, r: 0.015,
+    colour: strobeTint(MOUNT_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
+  faces.push(roundedFace({
+    x: xb, cy: 34.3, cz: zc, hy: 0.03, hz: 0.35, r: 0.028, w: 0.02,
+    colour: strobeTint(BRASS, x, t), warm: true, layer: LAYER.FURNITURE, bias: 3,
+  }));
+  faces.push(roundedFace({
+    x: xb, cy: 34.262, cz: zc, hy: 0.006, hz: 0.34, r: 0.006, bevel: false,
+    colour: strobeTint(SEAM_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+  }));
   return faces;
 }
 
@@ -714,7 +722,13 @@ export function cabinFaces(t, inside = false) {
   const out = [];
   for (const f of faces) {
     const pts = clipX0(f.pts);
-    if (pts) out.push({ ...f, pts, sortBias: base + BIAS[f.layer] + (f.bias || 0) });
+    if (pts) {
+      const g = { ...f, pts, sortBias: base + BIAS[f.layer] + (f.bias || 0) };
+      // A portal cut changes the point count, so per-point normals no longer
+      // line up with the vertices; drop them rather than shade with stale ones.
+      if (pts.length !== f.pts.length) delete g.normals;
+      out.push(g);
+    }
   }
   return out;
 }

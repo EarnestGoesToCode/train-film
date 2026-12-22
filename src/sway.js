@@ -53,7 +53,21 @@ export function swayPoint(p, s) {
 }
 
 // Maps every point of one face through the transform; the input face is not
-// changed.
+// changed. A face.surface callback is wrapped so the position it is handed is
+// inverse-transformed back to the face's local coordinates: the bevel shading
+// sticks to the shape instead of sliding with the sway.
 export function swayFace(f, s) {
-  return { ...f, pts: f.pts.map((p) => swayPoint(p, s)) };
+  const g = { ...f, pts: f.pts.map((p) => swayPoint(p, s)) };
+  if (f.surface) {
+    g.surface = (rgb, pos, normal, depth, cam) => {
+      const dy = pos[1] - s.y0 - s.lift;
+      const local = [
+        pos[0],
+        s.y0 + dy * s.cos + pos[2] * s.sin,
+        -dy * s.sin + pos[2] * s.cos,
+      ];
+      return f.surface(rgb, local, normal, depth, cam);
+    };
+  }
+  return g;
 }
