@@ -90,7 +90,7 @@ test('cabin seats use the rounded faces at t = 29, 29+1/60, 29+2/60', () => {
     let rounded = 0, shaded = 0;
     for (const f of faces) {
       for (const p of f.pts) for (const v of p) assert.ok(Number.isFinite(v), 'finite pts');
-      if (!f.normals) continue;
+      if (!f.rounded) continue;
       rounded++;
       assert.equal(f.normals.length, f.pts.length, 'normals line up with pts');
       for (const n of f.normals) assert.deepEqual(n, [-1, 0, 0]);

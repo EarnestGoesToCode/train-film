@@ -10,6 +10,7 @@
 import { box, frustum } from './mesh.js';
 import { swayAt, SWAY } from './sway.js';
 import { clamp } from './mathutil.js';
+import { sheetSurface, inkSurface, pictureSurface } from './newsprint.js';
 
 // The one set of numbers.
 export const STRAP_X = Object.freeze([1.6, 3.1, 4.6, 6.1, 7.6]);
@@ -338,10 +339,13 @@ function cupFaces(cx, t) {
 // the page it covers times the lift, so nothing floats when the hem rises.
 function paperFaces(cx, t) {
   const lift = pageLift(t);
+  const n = [-1, 0, 0]; // the page and its print face the lens down the aisle
   const faces = [
     // The spread over the headrest.
     quadUp(cx + 2.02, cx + 2.24, -1.34, -0.66, 34.665, PAPER_C, 2),
-    // The hanging page: the free edge at PAPER_HEM + lift.
+    // The hanging page: the free edge at PAPER_HEM + lift. Its fold shading
+    // and the DAILY masthead are drawn per-pixel by the newsprint surface;
+    // the bias clears the brass bar (3) so the bar no longer draws across it.
     {
       pts: [
         [cx + PAPER_X - 0.04, PAPER_HEM + lift, PAPER_Z1],
@@ -349,18 +353,25 @@ function paperFaces(cx, t) {
         [cx + PAPER_X, PAPER_TOP, PAPER_Z0],
         [cx + PAPER_X - 0.04, PAPER_HEM + lift, PAPER_Z0],
       ],
+      normals: [n, n, n, n],
       colour: PAPER_C,
       layer: FURNITURE,
-      bias: 2,
+      bias: 3.4,
+      surface: sheetSurface(lift),
     },
   ];
-  // The print, a shade in front of the page: masthead, two rules, two columns
-  // of narrow lines with ragged ends, a picture block and the central crease.
+  // The print, a shade in front of the page: two rules, two columns of narrow
+  // lines with ragged ends and a picture block, each with aligned normals and
+  // a newsprint surface. The masthead is drawn on the page itself.
   const px = cx + PAPER_X - 0.046;
   const v = (y) => (PAPER_TOP - y) / (PAPER_TOP - PAPER_HEM);
-  const print = (ya, yb, za, zb, colour, bias = 3) =>
-    faces.push(quadYZ(px, ya + v(ya) * lift, yb + v(yb) * lift, za, zb, colour, bias));
-  print(34.52, 34.61, -1.27, -0.73, INK_C); // masthead
+  const ink = inkSurface(lift);
+  const print = (ya, yb, za, zb, colour, surface = ink) => {
+    const f = quadYZ(px, ya + v(ya) * lift, yb + v(yb) * lift, za, zb, colour, 3.7);
+    f.normals = [n, n, n, n];
+    f.surface = surface;
+    faces.push(f);
+  };
   print(34.495, 34.51, -1.27, -0.73, INK_C); // rule under the masthead
   print(34.26, 34.275, -1.27, -0.73, INK_C); // rule above the columns
   // The two columns: ten rows of narrow ink lines each, their lengths varying
@@ -371,8 +382,9 @@ function paperFaces(cx, t) {
     print(ya, yb, -1.27, -1.27 + 0.17 * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(i * 2.4 + 0.7))), INK_C);
     print(ya, yb, -0.9, -0.9 + 0.17 * (0.55 + 0.45 * (0.5 + 0.5 * Math.sin(i * 2.4 + 1.9))), INK_C);
   }
-  print(34.3, 34.45, -1.06, -0.94, PIC_C); // picture block
-  print(34.24, 34.62, -1.004, -0.996, CREASE_C, 4); // the central crease
+  print(34.3, 34.45, -1.06, -0.94, PIC_C, pictureSurface(lift)); // picture block
+  // The central crease stays a plain quad: bias 4, the geometry the tests read.
+  faces.push(quadYZ(px, 34.24 + v(34.24) * lift, 34.62 + v(34.62) * lift, -1.004, -0.996, CREASE_C, 4));
   return faces;
 }
 
