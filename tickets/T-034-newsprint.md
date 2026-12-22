@@ -25,3 +25,6 @@ node --test test/newsprint.test.js test/rounded.test.js test/belongings.test.js 
 
 ## Notes from the director
 Only read sed -n '339,379p' src/belongings.js and sed -n '539,565p' src/cabin.js then implement immediately. face.surface(rgb,pos,normal,depth,cam) receives unswayed coordinates when normals array present, RGB 0–255. Paper normals point -X. No other exploration unless a test fails. Commit once targeted tests pass.
+
+### Send-back 1
+At 1740 the masthead is mirror-written YLIAD. Camera looks along +X and screen-right is decreasing world Z. Reverse just the masthead column index in src/newsprint.js around line 85 (column 0 must be at the largest z). Update your own test/newsprint.test.js probe coordinates to sample D A I L Y from largest z to smallest and explicitly test asymmetric glyph orientation, e.g. D left stem vs open right corner. Do not change anything else. Read only the two affected line ranges, run test and commit.
