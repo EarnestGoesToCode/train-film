@@ -120,6 +120,22 @@ function quadZ(x0, x1, y0, y1, z, colour, bias = 0) {
   return { pts: [[x1, y0, z], [x0, y0, z], [x0, y1, z], [x1, y1, z]], colour, sortBias: bias };
 }
 
+// Like quadZ but the top edge is a shallow arc instead of a straight line, so
+// a seat-back or curtain silhouette reads as a rounded top rather than a box.
+// Keeps quadZ's winding (bottom-right, bottom-left, up the left side, across
+// the arc, down the right side) so the outward normal is still -Z.
+function roundedTopZ(x0, x1, y0, y1, z, colour, bias = 0) {
+  const r = 0.05;
+  const pts = [[x1, y0, z], [x0, y0, z], [x0, y1 - r, z]];
+  const m = 6;
+  for (let i = 1; i < m; i++) {
+    const t = i / m;
+    pts.push([x0 + t * (x1 - x0), y1 - r * (2 * t - 1) * (2 * t - 1), z]);
+  }
+  pts.push([x1, y1 - r, z]);
+  return { pts, colour, sortBias: bias };
+}
+
 // A quad at fixed z, facing +Z (the far side).
 function quadZp(x0, x1, y0, y1, z, colour, bias = 0) {
   return { pts: [[x0, y0, z], [x1, y0, z], [x1, y1, z], [x0, y1, z]], colour, sortBias: bias };
