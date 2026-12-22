@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-018: Give both local workers a 128K OpenCode window
 
