@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-029: Light behind glass in the ordinary coach windows
 
