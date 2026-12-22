@@ -66,6 +66,22 @@ export function acquireZbuf(width, height) {
 const SCRATCH_POS = [0, 0, 0];
 const SCRATCH_NRM = [0, 0, 0];
 
+// Projected-vertex scratch for one face: nine parallel arrays (vx, vy, iv,
+// wx, wy, wz, nx, ny, nz), reused across faces and grown by doubling when a
+// face needs more room. Every call overwrites entries 0..n-1 and the fan only
+// reads those, so a shorter face can never see a longer face's leftovers.
+let SCRATCH_V = [];
+
+function ensureScratch(n) {
+  const cap = SCRATCH_V.length ? SCRATCH_V[0].length : 0;
+  if (cap >= n) return SCRATCH_V;
+  let grow = cap || 16;
+  while (grow < n) grow *= 2;
+  SCRATCH_V = [];
+  for (let k = 0; k < 9; k++) SCRATCH_V.push(new Array(grow));
+  return SCRATCH_V;
+}
+
 // Draws one already-clipped smooth face (from clipNearAttrs) with per-pixel
 // shading. `shade` is the usual shade(face, normal, position, depth); when the
 // face carries `surface` it is called as surface(rgb, position, normal, depth,
@@ -77,15 +93,7 @@ export function drawSmoothFace(buf, cam, face, clipped, shade, ids, id, zbuf) {
   const halfW = cam.width / 2;
   const halfH = cam.height / 2;
   const focal = cam.focal;
-  const vx = new Array(n);
-  const vy = new Array(n);
-  const iv = new Array(n);
-  const wx = new Array(n);
-  const wy = new Array(n);
-  const wz = new Array(n);
-  const nx = new Array(n);
-  const ny = new Array(n);
-  const nz = new Array(n);
+  const [vx, vy, iv, wx, wy, wz, nx, ny, nz] = ensureScratch(n);
   for (let i = 0; i < n; i++) {
     const c = clipped[i];
     vx[i] = halfW + (focal * c[0]) / c[2];
@@ -131,6 +139,14 @@ function rasterTri(
   if (area === 0) return; // degenerate on screen
   const s = area >= 0 ? 1 : -1;
   const invArea = 1 / area;
+  // Top-left fill rule, independent of the winding: an edge takes its
+  // boundary pixels when it is a top edge (horizontal, interior below) or a
+  // left edge (interior to its right, screen y down). The two triangles
+  // sharing an edge traverse it in opposite directions, so exactly one takes
+  // it and the pixel centres on it are covered once, like fillPolygon.
+  const b0 = e0y === 0 ? s * e0x > 0 : s * e0y < 0;
+  const b1 = e1y === 0 ? s * e1x > 0 : s * e1y < 0;
+  const b2 = e2y === 0 ? s * e2x > 0 : s * e2y < 0;
 
   let x0 = Math.min(ax, bx, cx);
   let x1 = Math.max(ax, bx, cx);
@@ -155,14 +171,15 @@ function rasterTri(
     const row = py * width;
     for (let px = x0; px <= x1; px++) {
       const xc = px + 0.5;
-      // Barycentrics, half-open on the left of each edge so shared edges are
-      // filled exactly once like fillPolygon.
+      // Barycentrics. An edge drops its boundary only when it is neither top
+      // nor left, so a pixel centre shared by two adjacent triangles is
+      // covered exactly once, like fillPolygon.
       const w0 = e0x * (yc - by) - e0y * (xc - bx);
-      if (w0 * s < 0) continue;
+      if (w0 * s < 0 || (w0 === 0 && !b0)) continue;
       const w1 = e1x * (yc - cy) - e1y * (xc - cx);
-      if (w1 * s < 0) continue;
+      if (w1 * s < 0 || (w1 === 0 && !b1)) continue;
       const w2 = e2x * (yc - ay) - e2y * (xc - ax);
-      if (w2 * s < 0) continue;
+      if (w2 * s < 0 || (w2 === 0 && !b2)) continue;
       const l0 = w0 * invArea;
       const l1 = w1 * invArea;
       const l2 = w2 * invArea;
@@ -173,25 +190,26 @@ function rasterTri(
       if (D <= 0) continue;
       // The perspective-correct camera depth: with q_i = l_i/z_i, the world
       // point sum(q_i P_i)/D has z = sum(l_i)/D = 1/D, the screen-space
-      // barycentrics summing to 1.
-      const depth = 1 / D;
+      // barycentrics summing to 1. The same reciprocal is the interpolation
+      // weight for the world position and normal, so it is computed once.
+      const iw = 1 / D;
       const idx = row + px;
       if (zbuf !== null) {
-        if (zbuf[idx] <= depth) continue;
-        zbuf[idx] = depth;
+        if (zbuf[idx] <= iw) continue;
+        zbuf[idx] = iw;
       }
-      const iw = 1 / D;
       const pX = (q0 * awx + q1 * bwx + q2 * cwx) * iw;
       const pY = (q0 * awy + q1 * bwy + q2 * cwy) * iw;
       const pZ = (q0 * awz + q1 * bwz + q2 * cwz) * iw;
       let nX = (q0 * anx + q1 * bnx + q2 * cnx) * iw;
       let nY = (q0 * any + q1 * bny + q2 * cny) * iw;
       let nZ = (q0 * anz + q1 * bnz + q2 * cnz) * iw;
-      const nl = Math.hypot(nX, nY, nZ);
-      if (nl > 0) {
-        nX /= nl;
-        nY /= nl;
-        nZ /= nl;
+      const nl2 = nX * nX + nY * nY + nZ * nZ;
+      if (nl2 > 0) {
+        const invNl = 1 / Math.sqrt(nl2);
+        nX *= invNl;
+        nY *= invNl;
+        nZ *= invNl;
       }
       SCRATCH_POS[0] = pX;
       SCRATCH_POS[1] = pY;
@@ -201,11 +219,11 @@ function rasterTri(
       SCRATCH_NRM[2] = nZ;
       let rgb;
       if (shade) {
-        rgb = shade(face, SCRATCH_NRM, SCRATCH_POS, depth);
-        if (surface) rgb = surface(rgb, SCRATCH_POS, SCRATCH_NRM, depth, cam);
+        rgb = shade(face, SCRATCH_NRM, SCRATCH_POS, iw);
+        if (surface) rgb = surface(rgb, SCRATCH_POS, SCRATCH_NRM, iw, cam);
       } else {
         rgb = face.colour;
-        if (surface) rgb = surface(rgb, SCRATCH_POS, SCRATCH_NRM, depth, cam);
+        if (surface) rgb = surface(rgb, SCRATCH_POS, SCRATCH_NRM, iw, cam);
       }
       const i = idx * 4;
       if (blend) {

@@ -219,14 +219,16 @@ export function renderLayers(buf, frame, opts = {}) {
       layer = createBuffer(lw, lh);
       ids = new Uint16Array(lw * lh);
     }
-    clearLayer(layer);
     const cam2 = cameraAt(frame, lw, lh);
     // Pass 1: the portal and the bridge's far geometry, behind the train.
+    // Inside the carriage there is nothing to see of them, so the layer is
+    // not cleared and composited at all for this pass.
     if (!inside) {
+      clearLayer(layer);
       drawFaces(layer, cam2, tunnelFaces(), tunnelShade());
       drawFaces(layer, cam2, bridgeFarFaces(), bridgeShade(), null);
+      compositeLayer(buf, layer, 2);
     }
-    compositeLayer(buf, layer, 2);
 
     // Pass 2: the approach glow and the headlamp beam, added straight onto the
     // frame so they stay soft (never an opaque overlay) and sit behind the
