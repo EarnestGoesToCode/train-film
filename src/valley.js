@@ -13,6 +13,7 @@ import { horizonY } from './camera.js';
 import { makeShade } from './lighting.js';
 import { hazeFactor } from './haze.js';
 import { normalize } from './vec3.js';
+import { slateFaces } from './slate.js';
 
 // --- palette ---
 // The ice is a cold blue that pales with a low-frequency world noise; a broken
@@ -267,6 +268,10 @@ function cliffFaces() {
     });
   }
   addCliffDetail(faces);
+  // Smooth slate over the rock: one shared unit normal per vertex and a
+  // deterministic per-pixel surface, so the buttress reads as fractured rock
+  // instead of hard triangular stripes. Geometry and face order unchanged.
+  slateFaces(faces.filter((f) => f.colour === ROCK));
   return faces;
 }
 
@@ -407,6 +412,10 @@ function addTalusSkirt(faces) {
       });
     }
   }
+  // Smooth slate over the slabs, same pass as the cliff: shared unit normals
+  // and a deterministic per-pixel surface. Streaks and snow keep their own
+  // colours; geometry and face order unchanged.
+  slateFaces(faces.filter((f) => f.colour === TALUS_SLAB));
 }
 
 // Stepped tapered rock spurs that break the return's straight silhouette near
@@ -673,6 +682,14 @@ function ridgeFaces() {
     const lit = ridgeLitShade();
     const surfaceFor = (otherBase, towardSnow) => (rgb, pos, normal, depth) => {
       const v = vnoise(pos[0] * 0.02 + L.seed, pos[2] * 0.02 + 3.1);
+      // One extra world-locked, medium-scale ridged signal: a restrained
+      // tonal detail of about +/-6 levels, continuous rather than speckled,
+      // graded to blue with distance so the far snow stays calm.
+      const detail =
+        (vnoise(pos[0] * 0.013 + L.seed * 0.7 + 4.2, pos[2] * 0.013 + 8.3) -
+          0.5) *
+        12 *
+        clamp(1.25 - depth / 560, 0, 1);
       const u = (pos[0] - xFirst) / step;
       let i = Math.floor(u);
       if (i < 0) i = 0;
@@ -688,15 +705,19 @@ function ridgeFaces() {
       // Rock triangles fade into snow by t; snow triangles into rock by 1-t.
       if (towardSnow ? t <= 0 : t >= 1) {
         const m = 1 + (v - 0.5) * 0.07;
-        return [rgb[0] * m, rgb[1] * m, rgb[2] * m];
+        return [
+          capChannel(rgb[0] * m + detail),
+          capChannel(rgb[1] * m + detail),
+          capChannel(rgb[2] * m + detail),
+        ];
       }
       const w = towardSnow ? t : 1 - t;
       const c = lit({ colour: otherBase }, normal, pos, depth);
       const m = 1 + (v - 0.5) * 0.07;
       return [
-        mix(rgb[0] * m, capChannel(c[0]) * m, w),
-        mix(rgb[1] * m, capChannel(c[1]) * m, w),
-        mix(rgb[2] * m, capChannel(c[2]) * m, w),
+        capChannel(mix(rgb[0] * m + detail, capChannel(c[0]) * m, w)),
+        capChannel(mix(rgb[1] * m + detail, capChannel(c[1]) * m, w)),
+        capChannel(mix(rgb[2] * m + detail, capChannel(c[2]) * m, w)),
       ];
     };
     const rockSurface = surfaceFor(snowBase, true);
