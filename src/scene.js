@@ -11,6 +11,7 @@ import { makeShade } from './lighting.js';
 import { clearLayer, compositeLayer, bloom, vignette } from './post.js';
 import { trainFaces } from './train.js';
 import { cabinFaces } from './cabin.js';
+import { relightCabinFace } from './cabin-light.js';
 import { coachSway, swayFace } from './sway.js';
 import { faceCentre } from './mesh.js';
 import { drawIce, valleyFaces, valleyShade } from './valley.js';
@@ -163,7 +164,10 @@ export function sceneFaces(t, inside) {
     train.push(Math.abs(c[0] - cx) <= 10.5 ? swayFace(f, s) : f);
   }
   const cabin = [];
-  for (const f of cabinFaces(t, inside)) cabin.push(swayFace(f, s));
+  for (const f of cabinFaces(t, inside)) {
+    relightCabinFace(f, cx, t);
+    cabin.push(swayFace(f, s));
+  }
   return train.concat(cabin);
 }
 
