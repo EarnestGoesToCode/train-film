@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { roundedFace, edgeDist, bevelShade } from '../src/rounded.js';
 import { cabinFaces } from '../src/cabin.js';
+import { coachSway, swayPoint, swayFace } from '../src/sway.js';
 
 const box = { x: -0.486, cy: 33.92, cz: 0.9, hy: 0.32, hz: 0.35, r: 0.075, colour: [200, 180, 160] };
 
@@ -105,4 +106,26 @@ test('cabin seats use the rounded faces at t = 29, 29+1/60, 29+2/60', () => {
     assert.ok(rounded >= 96, `rounded faces at t=${t}: ${rounded}`);
     assert.ok(shaded >= 84 && shaded < rounded, `shaded faces at t=${t}: ${shaded}`);
   }
+});
+
+test('the bevel highlight sticks to the shape under sway', () => {
+  const f = roundedFace(box);
+  // A time with real roll and lift, so the inverse transform is exercised.
+  const s = coachSway(0, 29.25);
+  assert.ok(Math.abs(s.sin) > 1e-3 && Math.abs(s.lift) > 1e-3, 'sway is non-trivial');
+  // A local point near the top edge, inside the 0.025 m bevel band.
+  const local = [box.x, box.cy + box.hy - 0.008, box.cz];
+  const before = f.surface(f.colour, local);
+  const world = swayPoint(local, s);
+  assert.ok(Math.hypot(world[1] - local[1], world[2] - local[2]) > 1e-3, 'sway moves the point');
+  // The swayed face hands the callback a world position; its surface wraps it
+  // back to local, so the shading is identical to the un-swayed one.
+  const after = swayFace(f, s).surface(f.colour, world);
+  for (let i = 0; i < 3; i++) {
+    assert.ok(Math.abs(before[i] - after[i]) < 1e-9, 'highlight follows the sway');
+  }
+  // Sanity: without the wrap the raw callback on the world point would read a
+  // different (wrong) distance to the edge.
+  const raw = f.surface(f.colour, world);
+  assert.ok(raw.some((v, i) => Math.abs(v - before[i]) > 1e-9), 'wrap is load-bearing');
 });

@@ -450,24 +450,6 @@ function strobeTint(colour, centreX, t) {
 
 // --- the seats ---
 
-// A bevelled cap: a box whose top rectangle is inset from the bottom one on
-// all four sides, so the headrest reads rounded. 5 faces, wound outward.
-function capBevel(x0, x1, y0, y1, zc, hz, colour) {
-  const dx = 0.04;
-  const dy = 0.08;
-  const tx0 = x0 + dx;
-  const tx1 = x1 - dx;
-  const tz0 = zc - hz + dy;
-  const tz1 = zc + hz - dy;
-  return [
-    { pts: [[x1, y0, zc + hz], [x1, y0, zc - hz], [tx1, y1, tz0], [tx1, y1, tz1]], colour }, // +x
-    { pts: [[x0, y0, zc - hz], [x0, y0, zc + hz], [tx0, y1, tz1], [tx0, y1, tz0]], colour }, // -x
-    { pts: [[x0, y0, zc + hz], [x1, y0, zc + hz], [tx1, y1, tz1], [tx0, y1, tz0]], colour }, // +z
-    { pts: [[x1, y0, zc - hz], [x0, y0, zc - hz], [tx0, y1, tz0], [tx1, y1, tz1]], colour }, // -z
-    { pts: [[tx0, y1, tz1], [tx1, y1, tz1], [tx1, y1, tz0], [tx0, y1, tz0]], colour }, // +y
-  ];
-}
-
 // One seat: a dark plinth, a petrol teal cushion with fine warm piping, a
 // back, a bevelled headrest with an ivory antimacasars, wooden armrests, and
 // a soft grounding shadow on the floor. `side` is -1 (the -Z side) or +1; the
@@ -493,8 +475,10 @@ function seat(cx, lx, side, t) {
   faces.push(...box([x - 0.48, SEAT_TOP, zc - 0.44], [x - 0.28, 34.42, zc + 0.44], strobeTint(SEAT_FRAME_C, x, t)));
   // The headrest: a soft rounded slab facing the lens, with the ivory cover
   // over its top. The rounded front replaces the old square cap and cloth
-  // cards; its bevel highlight reads as tailored piping along the edge.
-  faces.push(...box([x - 0.5, 34.42, zc - 0.4], [x - 0.24, 34.64, zc + 0.4], strobed(SEAT_C)));
+  // cards; its bevel highlight reads as tailored piping along the edge. The
+  // box behind is narrowed to 0.308 so its square corners hide inside the
+  // rounded silhouette's straight sides instead of poking past the curves.
+  faces.push(...box([x - 0.5, 34.42, zc - 0.308], [x - 0.24, 34.64, zc + 0.308], strobed(SEAT_C)));
   faces.push(roundedFace({
     x: x - 0.506, cy: 34.53, cz: zc, hy: 0.11, hz: 0.4, r: 0.09,
     colour: strobed(SEAT_C), warm: true, layer: LAYER.FURNITURE, bias: 2,

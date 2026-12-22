@@ -307,7 +307,23 @@ test('the belongings faces are finite and within the cabin budget', () => {
         assert.ok(Number.isFinite(v), 'a belonging face has a non-finite point');
       }
     }
-    assert.ok(f.pts.length >= 3 && f.pts.length <= 4, 'a face is not a 3 or 4 point polygon');
+    if (f.rounded) {
+      // Rounded faces from src/rounded.js: 3-20 vertices, one unit normal per
+      // point, convex outward winding in the YZ plane.
+      assert.ok(f.pts.length >= 3 && f.pts.length <= 20, 'a rounded face is not a 3-20 point polygon');
+      assert.equal(f.normals.length, f.pts.length, 'one normal per rounded point');
+      for (const nm of f.normals) {
+        assert.ok(Math.abs(Math.hypot(nm[0], nm[1], nm[2]) - 1) < 1e-9, 'rounded normal is unit');
+      }
+      const n = f.pts.length;
+      for (let i = 0; i < n; i++) {
+        const a = f.pts[i], b = f.pts[(i + 1) % n], c = f.pts[(i + 2) % n];
+        const turn = (b[2] - a[2]) * (c[1] - b[1]) - (b[1] - a[1]) * (c[2] - b[2]);
+        assert.ok(turn > 0, 'rounded face is convex and outward wound');
+      }
+    } else {
+      assert.ok(f.pts.length >= 3 && f.pts.length <= 4, 'a face is not a 3 or 4 point polygon');
+    }
   }
   assert.ok(faces.length < 900, `the cabin has too many faces (${faces.length})`);
   // The loop band holds exactly the ten straps' loops and highlights.

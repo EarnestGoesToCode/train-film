@@ -70,7 +70,7 @@ export function roundedFace(o) {
       pts.push([o.x, y, z]);
     }
   }
-  const face = { pts, colour: o.colour, normals: pts.map(() => [-1, 0, 0]) };
+  const face = { pts, colour: o.colour, normals: pts.map(() => [-1, 0, 0]), rounded: true };
   if (o.warm) face.warm = true;
   if (o.layer !== undefined) face.layer = o.layer;
   if (o.bias !== undefined) face.bias = o.bias;
