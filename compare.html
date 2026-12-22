@@ -330,6 +330,7 @@
     const BEFORE_DIR = '/out/before';
     const AFTER_DIR = '/out/after';
     const MANIFEST = '/out/after/manifest.json';
+    const BEFORE_MANIFEST = '/out/before/manifest.json';
 
     const stage = document.getElementById('stage');
     const beforeImg = document.getElementById('before-img');
@@ -357,6 +358,8 @@
       mode: 'split', // 'original' | 'split' | 'v2'
       manifest: null,
       manifestText: null,
+      baseline: null,
+      baselineText: null,
       stamp: '', // cache-bust token: the manifest's refresh time
       missingBefore: false,
       missingAfter: false,
@@ -524,11 +527,11 @@
       const n = FRAMES[state.index];
       let message = null;
       if (!state.manifest) {
-        message = 'Waiting for the V2 render — run node tools/compare.js';
+        message = 'Waiting for the V2 render — run node tools/benchmark-film.js';
       } else if (state.missingAfter) {
         message = `Frame ${pad4(n)} has no V2 render yet`;
       } else if (state.missingBefore) {
-        message = `The original frame ${pad4(n)} is missing from out/before`;
+        message = `The original frame ${pad4(n)} is missing from out/before — run node tools/benchmark-film.js`;
       }
       if (message === null) {
         waiting.hidden = true;
@@ -557,17 +560,40 @@
         `${(total / 1000).toFixed(1)} s · refreshed ${refreshed}`;
     }
 
+    // The milliseconds one manifest records for one frame, or null when
+    // the manifest, the frame or the number is not there.
+    function frameMs(manifest, frame) {
+      if (!manifest || !Array.isArray(manifest.frames)) return null;
+      const entry = manifest.frames.find((f) => f && f.frame === frame);
+      return entry && Number.isFinite(Number(entry.ms))
+        ? Number(entry.ms)
+        : null;
+    }
+
+    // The signed percentage change from the original to V2: positive means
+    // V2 is slower. Null when the numbers cannot answer, so a wrong change
+    // is never shown.
+    function pctChange(beforeMs, afterMs) {
+      if (!(beforeMs > 0) || !Number.isFinite(afterMs)) return null;
+      return ((afterMs - beforeMs) / beforeMs) * 100;
+    }
+
     function updateNow() {
       const n = FRAMES[state.index];
-      const entry =
-        state.manifest && Array.isArray(state.manifest.frames)
-          ? state.manifest.frames.find((f) => f && f.frame === n)
-          : null;
-      const ms =
-        entry && Number.isFinite(Number(entry.ms))
-          ? ` · ${Number(entry.ms).toFixed(1)} ms`
-          : '';
-      now.textContent = `frame ${pad4(n)} · ${timecode(n)}${ms}`;
+      const before = frameMs(state.baseline, n);
+      const after = frameMs(state.manifest, n);
+      let text = `frame ${pad4(n)} · ${timecode(n)}`;
+      if (before !== null && after !== null) {
+        const pct = pctChange(before, after);
+        const change =
+          pct === null ? '' : ` (${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%)`;
+        text += ` · ${before.toFixed(1)} ms → ${after.toFixed(1)} ms${change}`;
+      } else if (after !== null) {
+        text += ` · ${after.toFixed(1)} ms`;
+      } else if (before !== null) {
+        text += ` · original ${before.toFixed(1)} ms`;
+      }
+      now.textContent = text;
     }
 
     // --- the manifest ---
@@ -615,12 +641,51 @@
       updateNow();
     }
 
+    // The original's manifest, once: the baseline is written a single time
+    // and never changes, so a missing file simply means the baseline is not
+    // installed yet. The numbers then fall back to the V2 side alone.
+    async function checkBaseline() {
+      let text = null;
+      try {
+        const res = await fetch(`${BEFORE_MANIFEST}?t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) text = await res.text();
+      } catch {
+        // The server is not there or the file is unreadable: the baseline
+        // is simply not installed yet.
+      }
+      if (text === null) {
+        if (state.baseline !== null) {
+          // The baseline went away: the numbers fall back to V2 alone.
+          state.baseline = null;
+          state.baselineText = null;
+          updateNow();
+        }
+        return;
+      }
+      if (text === state.baselineText) return;
+      state.baselineText = text;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+      state.baseline = parsed && Array.isArray(parsed.frames) ? parsed : null;
+      updateNow();
+    }
+
     applyView();
     buildStrip();
     updateMeta();
     updateNow();
     checkManifest();
-    setInterval(checkManifest, CHECK_MS);
+    checkBaseline();
+    setInterval(() => {
+      checkManifest();
+      checkBaseline();
+    }, CHECK_MS);
   </script>
 </body>
 </html>
