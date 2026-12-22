@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-019: Recover from local Ollama discovery failures before startup
 
