@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-024: Night Train V1/V2 comparison dashboard
 
