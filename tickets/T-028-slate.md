@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-028: Smooth the rock and break up the featureless snowy slopes
 
