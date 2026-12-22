@@ -12,6 +12,7 @@ import { VISIBLE_MOON_DIR, MOON_DIR } from './sky.js';
 import { horizonY } from './camera.js';
 import { makeShade } from './lighting.js';
 import { hazeFactor } from './haze.js';
+import { normalize } from './vec3.js';
 
 // --- palette ---
 // The ice is a cold blue that pales with a low-frequency world noise; a broken
@@ -562,12 +563,18 @@ function pushOutcrop(faces, za, zb, y, proj, under, crust) {
   });
 }
 
-// Two or more receding layers of continuous jagged snow ridgelines, toned so
-// they read as clearly separated dark / mid / pale bands with stronger
-// atmospheric haze instead of washed-out flat white. Each layer is one
-// ridgeline sampled every ~12 m across x=-900..850, with several shaded ridged
-// facets through the snow and heights varied across the width. Kept below the
-// visible moon's elevation so they never cover it at t=0.
+// Two or more receding layers of continuous snow ridgelines, toned so they
+// read as clearly separated dark / mid / pale bands with stronger atmospheric
+// haze instead of washed-out flat white. Each layer is one ridgeline sampled
+// every ~5 m across x=-900..850 and shaded smoothly: every vertex carries one
+// shared unit normal (the area-weighted average of the triangles meeting
+// there), which the renderer interpolates perspective-correctly per pixel,
+// and the snowline is a shaped per-pixel gradient (face.surface) instead of a
+// geometric edge between tinted triangles. One slow world-space noise sample
+// per pixel wanders the snowline and carries a faint brightness mottle, so
+// there are no per-triangle tints, no vertical stripes and no abrupt steps.
+// depthTest opts every ridge triangle into the renderer's z-buffer. Heights
+// are kept below the visible moon's elevation so they never cover it at t=0.
 function ridgeFaces() {
   const faces = [];
   const layers = [
@@ -576,15 +583,15 @@ function ridgeFaces() {
     { z: 620, hMin: 115, hMax: 205, seed: 33, snowK: 0.95, darkK: 0.95, pale: 0.7 },
   ];
   for (const L of layers) {
-    const step = 12;
-    // Column x: a 12 m grid jittered by up to 8 m with smooth noise, kept at
-    // least 2 m apart so no column folds past its neighbour. The jitter breaks
-    // the regular vertical rectangles of a plain grid.
+    const step = 5;
+    // Column x: a 5 m grid jittered by up to 4 m with smooth noise, kept at
+    // least 1.5 m apart so no column folds past its neighbour. The jitter
+    // breaks the regular vertical rectangles of a plain grid.
     const xs = [];
     for (let x = -900; x <= 850; x += step) {
-      const jitter = (vnoise(x * 0.05, L.seed + 7) - 0.5) * 16;
+      const jitter = (vnoise(x * 0.05, L.seed + 7) - 0.5) * 8;
       const prev = xs.length ? xs[xs.length - 1] : -Infinity;
-      xs.push(Math.max(x + jitter, prev + 2));
+      xs.push(Math.max(x + jitter, prev + 1.5));
     }
     // Elevation from three frequencies: a ridged low, a medium, a fine.
     const hAt = (x) => {
@@ -610,28 +617,109 @@ function ridgeFaces() {
       };
     });
     // Per-layer tints: the snow is scaled and faded towards the pale band; the
-    // dark facets are scaled so the near layer reads darkest.
+    // dark facets are scaled so the near layer reads darkest. One tint per
+    // layer, nothing per triangle.
     const snowBase = mixCol(scaled(RIDGE_SNOW, L.snowK), RIDGE_PALE, L.pale);
     const darkBase = scaled(RIDGE_DARK, L.darkK);
     // Each neighbouring pair is joined by four triangles, wound so every
     // normal points up and towards the camera: two dark under the snowline,
-    // two snowy above. Several shaded ridged facets run through the snow.
+    // two snowy above. Every vertex collects the area-weighted normals of the
+    // triangles that meet there, so the fold at the snowline and the columns
+    // blend into one smooth surface.
+    const acc = new Map();
+    const tris = [];
+    const addTri = (pts, colour) => {
+      const [a, b, c] = pts;
+      const ux = b[0] - a[0];
+      const uy = b[1] - a[1];
+      const uz = b[2] - a[2];
+      const vx = c[0] - a[0];
+      const vy = c[1] - a[1];
+      const vz = c[2] - a[2];
+      const nx = uy * vz - uz * vy;
+      const ny = uz * vx - ux * vz;
+      const nz = ux * vy - uy * vx;
+      tris.push({ pts, colour });
+      for (const v of pts) {
+        const e = acc.get(v);
+        if (e) {
+          e[0] += nx;
+          e[1] += ny;
+          e[2] += nz;
+        } else {
+          acc.set(v, [nx, ny, nz]);
+        }
+      }
+    };
     for (let i = 0; i < cols.length - 1; i++) {
       const A = cols[i];
       const B = cols[i + 1];
-      const v = hash2(i * 13, L.seed + 3);
-      const dark = scaled(darkBase, 0.8 + 0.4 * v);
-      const snow = scaled(snowBase, 0.86 + 0.28 * hash2(i * 13 + 1, L.seed + 3));
-      const facet = scaled(snowBase, 0.7 + 0.2 * hash2(i * 13 + 2, L.seed + 5));
-      faces.push(
-        { pts: [A.foot, A.snow, B.snow], colour: dark },
-        { pts: [A.foot, B.snow, B.foot], colour: dark },
-        { pts: [A.snow, A.crest, B.snow], colour: snow },
-        { pts: [A.crest, B.crest, B.snow], colour: facet },
-      );
+      addTri([A.foot, A.snow, B.snow], darkBase);
+      addTri([A.foot, B.snow, B.foot], darkBase);
+      addTri([A.snow, A.crest, B.snow], snowBase);
+      addTri([A.crest, B.crest, B.snow], snowBase);
+    }
+    // The per-pixel snow: the snowline height is interpolated between columns
+    // and wandered by one slow world noise sample, which also carries a faint
+    // brightness mottle. Each triangle's surface mixes its own shaded colour
+    // towards the OTHER material's shaded colour with a weight that is the
+    // same continuous function of position on both sides of the geometric
+    // snowline (t on the rock triangles, 1 - t on the snow ones), so the
+    // picture is continuous everywhere: no step where the triangles change
+    // material, no abrupt snowline, no vertical stripes.
+    const snowYs = cols.map((c) => c.snow[1]);
+    const xFirst = xs[0];
+    const lastCol = snowYs.length - 2;
+    const lit = ridgeLitShade();
+    const surfaceFor = (otherBase, towardSnow) => (rgb, pos, normal, depth) => {
+      const v = vnoise(pos[0] * 0.02 + L.seed, pos[2] * 0.02 + 3.1);
+      const u = (pos[0] - xFirst) / step;
+      let i = Math.floor(u);
+      if (i < 0) i = 0;
+      if (i > lastCol) i = lastCol;
+      const snowY =
+        snowYs[i] + (snowYs[i + 1] - snowYs[i]) * (u - i) + (v - 0.5) * 7;
+      // The band widens where the snowline is steep, so the gradient keeps a
+      // similar on-screen width everywhere: a fixed 10 m band across a
+      // snowline that falls 3 m per metre of x would be a four-pixel step.
+      const slope = Math.abs(snowYs[i + 1] - snowYs[i]) / step;
+      const half = 5 + 6 * Math.min(slope, 3.5);
+      const t = smoothstep(snowY - half, snowY + half, pos[1]);
+      // Rock triangles fade into snow by t; snow triangles into rock by 1-t.
+      if (towardSnow ? t <= 0 : t >= 1) {
+        const m = 1 + (v - 0.5) * 0.07;
+        return [rgb[0] * m, rgb[1] * m, rgb[2] * m];
+      }
+      const w = towardSnow ? t : 1 - t;
+      const c = lit({ colour: otherBase }, normal, pos, depth);
+      const m = 1 + (v - 0.5) * 0.07;
+      return [
+        mix(rgb[0] * m, capChannel(c[0]) * m, w),
+        mix(rgb[1] * m, capChannel(c[1]) * m, w),
+        mix(rgb[2] * m, capChannel(c[2]) * m, w),
+      ];
+    };
+    const rockSurface = surfaceFor(snowBase, true);
+    const snowSurface = surfaceFor(darkBase, false);
+    for (const t of tris) {
+      faces.push({
+        pts: t.pts,
+        colour: t.colour,
+        normals: t.pts.map((v) => normalize(acc.get(v))),
+        depthTest: true,
+        surface: t.colour === darkBase ? rockSurface : snowSurface,
+      });
     }
   }
   return faces;
+}
+
+// The valley lighting, used to light a ridge's snow from inside face.surface.
+// Built once, like valleyShade.
+let cachedRidgeLit = null;
+function ridgeLitShade() {
+  if (!cachedRidgeLit) cachedRidgeLit = makeShade(VALLEY_ENV);
+  return cachedRidgeLit;
 }
 
 function scaled(c, k) {
