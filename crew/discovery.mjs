@@ -40,10 +40,9 @@ export async function checkLocalOllama({
 }
 
 async function probe(root, model, fetchImpl, timeoutMs) {
-  const opts = { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) };
   let res;
   try {
-    res = await fetchImpl(`${root}/api/tags`, opts);
+    res = await fetchImpl(`${root}/api/tags`, { redirect: 'error', signal: AbortSignal.timeout(timeoutMs) });
   } catch (e) {
     return { ok: false, endpoint: '/api/tags', status: 0, missingModel: false, detail: describeFetchError(e, timeoutMs) };
   }
@@ -55,14 +54,17 @@ async function probe(root, model, fetchImpl, timeoutMs) {
   const names = (Array.isArray(body?.models) ? body.models : [])
     .map((m) => (typeof m === 'string' ? m : m?.name ?? m?.model))
     .filter((n) => typeof n === 'string' && n);
-  const installed = names.some((n) => n === model || n.startsWith(`${model}:`));
+  // The full tagged name must match literally: qwen4:35b-a3b:extra (or any
+  // other suffix) is a different model and must not count as installed.
+  const installed = names.some((n) => n === model);
   if (!installed) {
     const have = names.length ? `have: ${names.slice(0, 3).join(', ')}` : 'no models installed';
     return { ok: false, endpoint: '/api/tags', status: res.status, missingModel: true, detail: `model ${model} not installed (${have})` };
   }
   try {
     const show = await fetchImpl(`${root}/api/show`, {
-      ...opts,
+      redirect: 'error',
+      signal: AbortSignal.timeout(timeoutMs), // its own fresh 5s window
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ name: model }),
@@ -90,33 +92,42 @@ export function isRetryableStartupError(text) {
 }
 
 // Read one attempt's JSONL log. workOccurred is true for any event other than
-// an error: a step, a tool, text — anything that is actual work.
+// an error: a step, a tool, text — anything that is actual work. unparseable
+// is true when any nonempty line is not valid JSON: such a log cannot be
+// trusted to describe only a startup error, so a retry is unsafe.
 export function analyzeLog(text) {
   const events = [];
+  let unparseable = false;
   for (const line of String(text ?? '').split('\n')) {
     if (!line.trim()) continue;
-    let e; try { e = JSON.parse(line); } catch { continue; }
+    let e; try { e = JSON.parse(line); } catch { unparseable = true; continue; }
     if (e && typeof e === 'object') events.push(e);
   }
   const errorTexts = events.filter((e) => e.type === 'error').map((e) => JSON.stringify(e.error ?? e));
   const workOccurred = events.some((e) => e.type !== 'error');
-  return { events, errorTexts, workOccurred };
+  return { events, errorTexts, workOccurred, unparseable };
 }
 
 // A standalone start may be retried at most twice, and only while all of
-// these hold: the error is one of the two explicit ollama startup errors, no
-// step, tool, text or other work occurred, git HEAD is unchanged, the
-// worktree is clean, the run was not timed out, and no signal was received.
+// these hold: every error is one of the two explicit ollama startup errors
+// (a mix with any unrelated error is unsafe), no step, tool, text or other
+// work occurred, the child was not killed by a signal, the log holds no
+// unparseable nonempty line, git HEAD is unchanged, the worktree is clean
+// (with a successful git status), the run was not timed out, and no signal
+// was received.
 export function shouldRetryStartup({
   retries = 0,
   signalled = false,
   timedOut = false,
   workOccurred = false,
+  killedSignal = null,
+  unparseableLog = false,
   headUnchanged = false,
   clean = false,
-  errorText = '',
+  errorTexts = [],
 } = {}) {
   if (retries >= 2) return false;
-  if (signalled || timedOut || workOccurred || !headUnchanged || !clean) return false;
-  return isRetryableStartupError(errorText);
+  if (signalled || timedOut || workOccurred || killedSignal || unparseableLog || !headUnchanged || !clean) return false;
+  if (!errorTexts.length) return false;
+  return errorTexts.every(isRetryableStartupError);
 }

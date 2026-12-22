@@ -105,10 +105,15 @@ async function runAttempt(n) {
   child = ch;
   let timedOut = false;
   const timer = setTimeout(() => { timedOut = true; stop(); }, Math.max(1, deadline - Date.now()));
-  const r = await new Promise((res) => { ch.on('close', (code) => res(code ?? 127)); ch.on('error', () => res(127)); });
+  let killedSignal = null;
+  const r = await new Promise((res) => {
+    ch.on('close', (code, signal) => { killedSignal = signal ?? null; res(code ?? 127); });
+    ch.on('error', () => res(127));
+  });
   clearTimeout(timer);
+  child = null; // the child is done; never signal it again
   try { fs.closeSync(logFd); } catch {}
-  return { code: r, timedOut, log };
+  return { code: r, timedOut, killedSignal, log };
 }
 
 // OpenCode can race the local Ollama server at startup: an explicit
@@ -118,12 +123,15 @@ let retries = 0, run = null;
 for (;;) {
   run = await runAttempt(retries + 1);
   if (signalled || run.timedOut || retries >= 2 || Date.now() >= deadline) break;
-  const { workOccurred, errorTexts } = analyzeLog(fs.readFileSync(run.log, 'utf8'));
+  const { workOccurred, errorTexts, unparseable } = analyzeLog(fs.readFileSync(run.log, 'utf8'));
+  const head = git(tree, 'rev-parse', 'HEAD');
+  const status = git(tree, 'status', '--porcelain');
   if (!shouldRetryStartup({
-    retries, signalled, timedOut: run.timedOut, workOccurred,
-    headUnchanged: git(tree, 'rev-parse', 'HEAD').out === start,
-    clean: !git(tree, 'status', '--porcelain').out,
-    errorText: errorTexts.join('\n'),
+    retries, signalled, timedOut: run.timedOut, workOccurred, killedSignal: run.killedSignal,
+    headUnchanged: head.ok && head.out === start,
+    clean: status.ok && !status.out,
+    unparseableLog: unparseable,
+    errorTexts,
   })) break;
   retries++;
   console.error(`dispatch: startup error before any work, retry ${retries}/2: ${(errorTexts.at(-1) || '').slice(0, 120)}`);
