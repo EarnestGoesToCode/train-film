@@ -1,0 +1,626 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Night Train — Original vs V2</title>
+  <style>
+    :root {
+      --bg: #070b14;
+      --panel: #0d1420;
+      --line: #1d2739;
+      --text: #d3dae4;
+      --muted: #8b95a3;
+      --amber: #d9a648;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      background: radial-gradient(1100px 520px at 50% -8%, #0d1526 0%, var(--bg) 62%);
+      color: var(--text);
+      font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+      padding: 14px 16px 18px;
+    }
+    header {
+      width: min(100%, 1060px);
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    h1 {
+      margin: 0;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-size: 17px;
+      font-weight: 600;
+      letter-spacing: 4px;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .badge {
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 2px;
+      color: var(--amber);
+      border: 1px solid rgba(217, 166, 72, 0.5);
+      border-radius: 999px;
+      padding: 3px 9px;
+    }
+    header a {
+      color: var(--muted);
+      font-size: 12px;
+      text-decoration: none;
+    }
+    header a:hover { color: var(--amber); }
+    /* One column at every width, so the stage and its controls stay
+       together on a laptop screen instead of drifting apart. */
+    main {
+      width: min(100%, 1060px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    #stage {
+      position: relative;
+      /* At laptop widths the whole page — header, frame, controls and
+         strip — must sit above the fold, so the frame's width is capped
+         by the viewport height minus the ~230px the rest of the page
+         needs, and it stays centred with the wider controls below it. */
+      width: min(100%, max(280px, calc((100vh - 230px) * 16 / 9)));
+      margin-inline: auto;
+      aspect-ratio: 16 / 9;
+      background: #000;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      overflow: hidden;
+    }
+    #stage img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      /* The frames are the film's own 16:9: contain keeps them exactly
+         aligned and never stretched, whatever the window does. */
+      object-fit: contain;
+      display: block;
+    }
+    #after-layer { position: absolute; inset: 0; }
+    #divider {
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      width: 36px;
+      margin-left: -18px;
+      z-index: 3;
+      cursor: ew-resize;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    #divider[hidden] { display: none; }
+    #divider::before {
+      content: '';
+      position: absolute;
+      top: 0;
+      bottom: 0;
+      left: 50%;
+      width: 2px;
+      margin-left: -1px;
+      background: rgba(217, 166, 72, 0.95);
+      box-shadow: 0 0 6px rgba(217, 166, 72, 0.5);
+    }
+    #grip {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 26px;
+      height: 26px;
+      transform: translate(-50%, -50%);
+      border-radius: 50%;
+      background: var(--panel);
+      border: 2px solid var(--amber);
+      box-shadow: 0 1px 6px rgba(0, 0, 0, 0.6);
+    }
+    #grip::after {
+      content: '';
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      width: 10px;
+      height: 2px;
+      margin: -1px 0 0 -5px;
+      background: var(--amber);
+    }
+    .corner {
+      position: absolute;
+      top: 10px;
+      z-index: 4;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 2px;
+      text-transform: uppercase;
+      color: var(--text);
+      background: rgba(7, 11, 20, 0.72);
+      border: 1px solid var(--line);
+      border-radius: 4px;
+      padding: 4px 8px;
+      pointer-events: none;
+    }
+    .corner-original { left: 10px; }
+    .corner-v2 {
+      right: 10px;
+      color: var(--amber);
+      border-color: rgba(217, 166, 72, 0.45);
+    }
+    .corner[hidden] { display: none; }
+    #waiting {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      transform: translate(-50%, -50%);
+      z-index: 5;
+      max-width: 80%;
+      padding: 10px 16px;
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      background: rgba(7, 11, 20, 0.88);
+      color: var(--muted);
+      font-size: 13px;
+      text-align: center;
+    }
+    #waiting[hidden] { display: none; }
+    #controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 14px;
+    }
+    .modes { display: flex; gap: 6px; }
+    .modes button {
+      font: inherit;
+      font-size: 12px;
+      letter-spacing: 1px;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 6px 12px;
+      cursor: pointer;
+    }
+    .modes button:hover { color: var(--text); }
+    .modes button[aria-pressed='true'] {
+      color: #0a0d12;
+      background: var(--amber);
+      border-color: var(--amber);
+    }
+    #wipe-range {
+      flex: 1 1 160px;
+      min-width: 140px;
+      accent-color: var(--amber);
+    }
+    .info-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 2px 18px;
+    }
+    .info {
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+    #strip-row { display: flex; align-items: center; gap: 8px; }
+    #strip {
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      padding: 3px 2px;
+      scrollbar-width: thin;
+      scrollbar-color: var(--line) transparent;
+    }
+    #strip::-webkit-scrollbar { height: 8px; }
+    #strip::-webkit-scrollbar-track { background: transparent; }
+    #strip::-webkit-scrollbar-thumb {
+      background: var(--line);
+      border-radius: 4px;
+    }
+    .thumb {
+      flex: 0 0 auto;
+      width: 104px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+      padding: 4px;
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      cursor: pointer;
+    }
+    .thumb img {
+      width: 100%;
+      aspect-ratio: 16 / 9;
+      object-fit: contain;
+      display: block;
+      background: #000;
+      border-radius: 3px;
+    }
+    .thumb .cap {
+      font-family: var(--mono);
+      font-size: 10px;
+      color: var(--muted);
+      white-space: nowrap;
+      text-align: center;
+    }
+    .thumb.selected {
+      border-color: var(--amber);
+      box-shadow: 0 0 0 1px var(--amber);
+    }
+    .thumb.missing { border-style: dashed; }
+    .thumb.missing img { visibility: hidden; }
+    .nav {
+      flex: 0 0 auto;
+      font: inherit;
+      font-size: 13px;
+      color: var(--text);
+      background: var(--panel);
+      border: 1px solid var(--line);
+      border-radius: 5px;
+      padding: 6px 11px;
+      cursor: pointer;
+    }
+    .nav:hover:not(:disabled) { border-color: var(--amber); }
+    .nav:disabled { opacity: 0.35; cursor: default; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Night Train <span class="badge">Renderer V2</span></h1>
+    <a href="/dashboard.html">back to the dashboard</a>
+  </header>
+  <main>
+    <div id="stage">
+      <img id="before-img" alt="The original frame">
+      <div id="after-layer"><img id="after-img" alt="The V2 frame"></div>
+      <div id="divider"><div id="grip"></div></div>
+      <span class="corner corner-original" id="corner-original">Original</span>
+      <span class="corner corner-v2" id="corner-v2">V2</span>
+      <div id="waiting" hidden>Waiting for the V2 render — run node tools/compare.js</div>
+    </div>
+    <div id="controls">
+      <span class="modes" role="group" aria-label="View">
+        <button id="mode-original" type="button" aria-pressed="false">Original</button>
+        <button id="mode-split" type="button" aria-pressed="true">Split</button>
+        <button id="mode-v2" type="button" aria-pressed="false">V2</button>
+      </span>
+      <input id="wipe-range" type="range" min="0" max="100" step="1" value="50"
+             aria-label="Wipe position between the original and the V2 frame">
+    </div>
+    <div class="info-row">
+      <span class="info" id="meta">No V2 manifest yet</span>
+      <span class="info" id="now"></span>
+    </div>
+    <div id="strip-row">
+      <button id="prev" class="nav" type="button" aria-label="Previous frame">‹</button>
+      <div id="strip"></div>
+      <button id="next" class="nav" type="button" aria-label="Next frame">›</button>
+    </div>
+  </main>
+  <script type="module">
+    // The comparison page: one frame at a time, the original and the V2
+    // render behind one draggable wipe. The manifest written by
+    // tools/compare.js names the frames; the page re-checks it every ten
+    // seconds and reloads the images only when it changed, never losing
+    // the selection, the view or the wipe position. No dependencies, no
+    // requests off the machine.
+
+    import { FPS } from './src/film.js';
+
+    // The same ten frames tools/compare.js renders; the generator is the
+    // source of truth for the pixels, this list only names them.
+    const FRAMES = [0, 360, 480, 600, 780, 1020, 1320, 1500, 1560, 1740];
+    const CHECK_MS = 10000;
+    const BEFORE_DIR = '/out/before';
+    const AFTER_DIR = '/out/after';
+    const MANIFEST = '/out/after/manifest.json';
+
+    const stage = document.getElementById('stage');
+    const beforeImg = document.getElementById('before-img');
+    const afterImg = document.getElementById('after-img');
+    const afterLayer = document.getElementById('after-layer');
+    const divider = document.getElementById('divider');
+    const range = document.getElementById('wipe-range');
+    const strip = document.getElementById('strip');
+    const prevBtn = document.getElementById('prev');
+    const nextBtn = document.getElementById('next');
+    const meta = document.getElementById('meta');
+    const now = document.getElementById('now');
+    const waiting = document.getElementById('waiting');
+    const cornerOriginal = document.getElementById('corner-original');
+    const cornerV2 = document.getElementById('corner-v2');
+    const modeButtons = {
+      original: document.getElementById('mode-original'),
+      split: document.getElementById('mode-split'),
+      v2: document.getElementById('mode-v2'),
+    };
+
+    const state = {
+      index: 0, // which of the ten frames is on screen
+      pct: 50, // the wipe position, 0..100 from the left
+      mode: 'split', // 'original' | 'split' | 'v2'
+      manifest: null,
+      manifestText: null,
+      stamp: '', // cache-bust token: the manifest's refresh time
+      missingBefore: false,
+      missingAfter: false,
+    };
+
+    const pad4 = (n) => String(n).padStart(4, '0');
+    const frameFile = (n) => `frame-${pad4(n)}.png`;
+
+    // A real timecode: minutes, seconds, milliseconds.
+    function timecode(frame) {
+      const total = frame / FPS;
+      const minutes = Math.floor(total / 60);
+      const seconds = total - minutes * 60;
+      return `${String(minutes).padStart(2, '0')}:${seconds
+        .toFixed(3)
+        .padStart(6, '0')}`;
+    }
+
+    // --- the view ---
+
+    function applyView() {
+      // The V2 layer is clipped, never moved or resized, so the two images
+      // stay pixel-for-pixel aligned whatever the window does.
+      const clip =
+        state.mode === 'original' ? 100 : state.mode === 'v2' ? 0 : state.pct;
+      afterLayer.style.clipPath = `inset(0 0 0 ${clip}%)`;
+      divider.style.left = `${state.pct}%`;
+      divider.hidden = state.mode !== 'split';
+      // In a full view the opposite label would misidentify the picture,
+      // so it is hidden; the split shows both.
+      cornerOriginal.hidden = state.mode === 'v2';
+      cornerV2.hidden = state.mode === 'original';
+      for (const [name, button] of Object.entries(modeButtons)) {
+        button.setAttribute('aria-pressed', String(state.mode === name));
+      }
+      range.value = String(Math.round(state.pct));
+    }
+
+    function setMode(mode) {
+      state.mode = mode;
+      applyView();
+    }
+
+    for (const [name, button] of Object.entries(modeButtons)) {
+      button.addEventListener('click', () => setMode(name));
+    }
+
+    // The range is the keyboard and screen-reader route to the same
+    // position the divider holds; touching it also means "show me the
+    // split".
+    range.addEventListener('input', () => {
+      state.pct = Number(range.value);
+      if (state.mode !== 'split') setMode('split');
+      else applyView();
+    });
+
+    // --- the draggable divider ---
+    // Pointer events cover mouse, touch and pen alike; the divider claims
+    // the pointer for the whole drag, so the grip can be pulled off the
+    // element and still tracked.
+
+    let dragging = false;
+
+    function pctFromPointer(e) {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width <= 0) return state.pct;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      return Math.min(100, Math.max(0, pct));
+    }
+
+    divider.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      divider.setPointerCapture(e.pointerId);
+      state.pct = pctFromPointer(e);
+      if (state.mode !== 'split') state.mode = 'split';
+      applyView();
+      e.preventDefault();
+    });
+
+    divider.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      state.pct = pctFromPointer(e);
+      applyView();
+    });
+
+    const stopDrag = () => {
+      dragging = false;
+    };
+    divider.addEventListener('pointerup', stopDrag);
+    divider.addEventListener('pointercancel', stopDrag);
+
+    // --- the filmstrip ---
+
+    function buildStrip() {
+      strip.textContent = '';
+      FRAMES.forEach((n, i) => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'thumb';
+        button.setAttribute('aria-label', `Frame ${n}, ${timecode(n)}`);
+        const img = document.createElement('img');
+        img.alt = '';
+        img.src = `${AFTER_DIR}/${frameFile(n)}?v=${state.stamp}`;
+        img.addEventListener('error', () => button.classList.add('missing'));
+        const cap = document.createElement('span');
+        cap.className = 'cap';
+        cap.textContent = `${pad4(n)} · ${timecode(n)}`;
+        button.append(img, cap);
+        button.addEventListener('click', () => select(i));
+        strip.append(button);
+      });
+      markSelection();
+    }
+
+    function markSelection() {
+      const thumbs = strip.querySelectorAll('.thumb');
+      thumbs.forEach((thumb, i) => {
+        thumb.classList.toggle('selected', i === state.index);
+      });
+      prevBtn.disabled = state.index === 0;
+      nextBtn.disabled = state.index === FRAMES.length - 1;
+    }
+
+    function select(i) {
+      state.index = Math.min(FRAMES.length - 1, Math.max(0, i));
+      loadFrame();
+      markSelection();
+      updateNow();
+    }
+
+    prevBtn.addEventListener('click', () => select(state.index - 1));
+    nextBtn.addEventListener('click', () => select(state.index + 1));
+
+    // Arrow keys step the selection, except when the range has focus:
+    // there the arrows belong to the range.
+    document.addEventListener('keydown', (e) => {
+      if (e.target instanceof HTMLInputElement) return;
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+      e.preventDefault();
+      select(state.index + (e.key === 'ArrowRight' ? 1 : -1));
+    });
+
+    // --- the images ---
+
+    function loadFrame() {
+      const n = FRAMES[state.index];
+      state.missingBefore = false;
+      state.missingAfter = false;
+      beforeImg.src = `${BEFORE_DIR}/${frameFile(n)}?v=${state.stamp}`;
+      afterImg.src = `${AFTER_DIR}/${frameFile(n)}?v=${state.stamp}`;
+      updateWaiting();
+    }
+
+    beforeImg.addEventListener('error', () => {
+      state.missingBefore = true;
+      updateWaiting();
+    });
+    afterImg.addEventListener('error', () => {
+      state.missingAfter = true;
+      updateWaiting();
+    });
+
+    // The honest waiting state: say what is missing and how to get it.
+    function updateWaiting() {
+      const n = FRAMES[state.index];
+      let message = null;
+      if (!state.manifest) {
+        message = 'Waiting for the V2 render — run node tools/compare.js';
+      } else if (state.missingAfter) {
+        message = `Frame ${pad4(n)} has no V2 render yet`;
+      } else if (state.missingBefore) {
+        message = `The original frame ${pad4(n)} is missing from out/before`;
+      }
+      if (message === null) {
+        waiting.hidden = true;
+      } else {
+        waiting.hidden = false;
+        waiting.textContent = message;
+      }
+    }
+
+    // --- the numbers ---
+
+    function updateMeta() {
+      if (!state.manifest) {
+        meta.textContent = 'No V2 manifest yet';
+        return;
+      }
+      const frames = Array.isArray(state.manifest.frames)
+        ? state.manifest.frames
+        : [];
+      const total = frames.reduce((sum, f) => sum + (Number(f.ms) || 0), 0);
+      const refreshed = state.manifest.refreshedAt
+        ? new Date(state.manifest.refreshedAt).toLocaleTimeString()
+        : '—';
+      meta.textContent =
+        `r${state.manifest.revision ?? 'unknown'} · ${frames.length} frames · ` +
+        `${(total / 1000).toFixed(1)} s · refreshed ${refreshed}`;
+    }
+
+    function updateNow() {
+      const n = FRAMES[state.index];
+      const entry =
+        state.manifest && Array.isArray(state.manifest.frames)
+          ? state.manifest.frames.find((f) => f && f.frame === n)
+          : null;
+      const ms =
+        entry && Number.isFinite(Number(entry.ms))
+          ? ` · ${Number(entry.ms).toFixed(1)} ms`
+          : '';
+      now.textContent = `frame ${pad4(n)} · ${timecode(n)}${ms}`;
+    }
+
+    // --- the manifest ---
+
+    async function checkManifest() {
+      let text = null;
+      try {
+        const res = await fetch(`${MANIFEST}?t=${Date.now()}`, {
+          cache: 'no-store',
+        });
+        if (res.ok) text = await res.text();
+      } catch {
+        // The server is not there or the file is unreadable: keep the last
+        // honest state and try again at the next check.
+      }
+      if (text === null) {
+        if (state.manifest !== null) {
+          // The manifest went away: say so instead of showing stale data.
+          state.manifest = null;
+          state.manifestText = null;
+          updateMeta();
+          updateNow();
+          updateWaiting();
+        }
+        return;
+      }
+      if (text === state.manifestText) return;
+      state.manifestText = text;
+      let parsed = null;
+      try {
+        parsed = JSON.parse(text);
+      } catch {
+        parsed = null;
+      }
+      state.manifest = parsed && Array.isArray(parsed.frames) ? parsed : null;
+      state.stamp =
+        state.manifest && state.manifest.refreshedAt
+          ? String(state.manifest.refreshedAt)
+          : String(Date.now());
+      // The manifest changed: fresh images for the frame still on screen.
+      // The selection, the view and the wipe position are left alone.
+      buildStrip();
+      loadFrame();
+      updateMeta();
+      updateNow();
+    }
+
+    applyView();
+    buildStrip();
+    updateMeta();
+    updateNow();
+    checkManifest();
+    setInterval(checkManifest, CHECK_MS);
+  </script>
+</body>
+</html>
