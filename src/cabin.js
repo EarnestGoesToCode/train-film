@@ -539,9 +539,10 @@ function seat(cx, lx, side, t) {
     detail(33.62, 34.22, zc + sz - 0.006, zc + sz + 0.006, SEAM_C);
   }
   // The stitched dark magazine pocket at the foot of the back, and its thread.
+  // The bias lifts it over the padded insert and its seams at oblique angles.
   faces.push(roundedFace({
     x: xb, cy: 33.65, cz: zc, hy: 0.15, hz: 0.28, r: 0.05,
-    colour: strobeTint(POCKET_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2,
+    colour: strobeTint(POCKET_C, x, t), warm: true, layer: LAYER.FURNITURE, bias: 2.6,
   }));
   detail(33.805, 33.82, zc - 0.26, zc + 0.26, STITCH_C, 3);
   // The brass grab bar across the top, on two rounded end mounts, with a narrow
