@@ -1,4 +1,4 @@
-Status: in progress (qwen-2)
+Status: done
 
 # T-027: Sculpt the seating with fabric, soft shadows and warm light
 
