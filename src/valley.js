@@ -39,6 +39,11 @@ const RIDGE_PALE = [150, 170, 200]; // what the farthest layer fades towards
 // the cyan glare.
 const BANK_SNOW = [98, 112, 131];
 const RETURN_ROCK = [46, 58, 78]; // shadowed slate for the closing return
+// The return wall's own surface palette: shadowed slate at the foot blending
+// into cold snow at the crest, with a moonlit lip on the broken skyline.
+const RETURN_SLATE = [17, 24, 43];
+const RETURN_SNOW = [69, 87, 119];
+const RETURN_LIP = [128, 150, 184];
 // Outcrop materials: a thin blue snow crust on top, dark tapered rock under.
 export const LEDGE_SNOW = [168, 190, 214]; // the crust, aimed to read ~[112,146,185]
 export const LEDGE_ROCK = [42, 52, 70]; // the tapered underside and front rim
@@ -310,24 +315,86 @@ function addCliffDetail(faces) {
 }
 
 // The cliff's near end, closed so it is not a freestanding sheet: a -Z facing
-// return wall at z=-55 extending 350 m towards -X, whose summit is a snowy
-// sloped band. The silhouette is broken with stepped tapered rock spurs and a
-// sloping snowy talus at its base, and its foot is grounded in a snowbank with
-// clustered firs and a varied ice edge. Wound so its normals point -Z, towards
-// the opening camera.
+// return wall at z=-55 extending 350 m towards -X. One continuous surface
+// spans both the rock body and the snowy summit band, so the old dividing
+// edge between the two flat bands is invisible; the crest rolls with smooth
+// multi-scale noise and is broken against the sky rather than a clean box
+// edge. A sloping snowy talus grounds the base, and the foot sits in a
+// snowbank with clustered firs and a varied ice edge. Wound so its normals
+// point -Z, towards the opening camera.
 function cliffReturn() {
   const faces = [];
   const zEnd = -55;
   const x0 = 0;
   const x1 = -350;
-  const dx = 12;
+  const dx = 5;
   const summit = cliffSummit(zEnd);
   const topAt = (x) => {
-    // Sloped summit: full height at the cliff face, falling towards -X, with
-    // noise so it is irregular rather than a straight ramp.
+    // Sloped summit: full height at the cliff face, falling towards -X. The
+    // crest is rolled by smooth multi-scale value noise at 18 m and 45 m, so
+    // steep changes are rounded off and the skyline reads as a naturally
+    // broken ridge; it is anchored to the cliff summit at x = 0, so the
+    // corner connection with the cliff is preserved.
     const fall = smoothstep(x1, -20, x);
-    return Math.max(2, summit * (0.25 + 0.75 * fall) * (0.85 + 0.3 * vnoise(x * 0.04, 6.1)));
+    const roll =
+      0.55 * vnoise(x / 18 + 4.2, 6.1) +
+      0.45 * vnoise(x / 45 + 1.7, 2.9);
+    const anchor = smoothstep(-40, -6, x);
+    const crest = summit * (0.25 + 0.75 * fall) * (0.82 + 0.36 * roll);
+    return Math.max(2, crest * (1 - anchor) + summit * anchor);
   };
+  // One continuous surface over both quads: the colour is a pure function of
+  // the world position and depth, so it never cares which quad a pixel came
+  // from and the old rock/snow dividing edge cannot show. Shadowed slate
+  // blends into cold snow across a 10-16 m feathered band around 70% of the
+  // local summit, modulated by soft vertical gullies, varied tongues of snow
+  // and a moonlit lip on the crest. vnoise is anchored at three scales and
+  // the detail fades with distance.
+  const wallSurface = (rgb, pos, normal, depth) => {
+    const x = pos[0];
+    const y = pos[1];
+    const fade = clamp(1 - (depth - 60) / 320, 0.15, 1);
+    const near = 0.35 + 0.65 * fade;
+    // Three anchored noise scales: 45 m for the broad band, 18 m for the
+    // gullies (warped slightly in y so they are not pure stripes), 9 m for
+    // the tongues and the lip.
+    const n45 = vnoise(x / 45 + 8.8, 3.7);
+    const n18 = vnoise(x / 18 + 2.2 + y * 0.006, 5.3);
+    const n9 = vnoise(x / 9 + 6.4, 1.8);
+    const t = topAt(x);
+    const band = 10 + 6 * n45;
+    const line = 0.7 * t + (n18 - 0.5) * 6;
+    const tongue = smoothstep(0.58, 0.85, n9) * (0.05 * t + 3 * n45);
+    const snow = smoothstep(line - band * 0.5 - tongue, line + band * 0.5, y);
+    // Shadowed slate into cold snow across the feathered band.
+    let r = mix(RETURN_SLATE[0], RETURN_SNOW[0], snow);
+    let g = mix(RETURN_SLATE[1], RETURN_SNOW[1], snow);
+    let b = mix(RETURN_SLATE[2], RETURN_SNOW[2], snow);
+    // Soft vertical gullies, cut only into the rock.
+    const gully = (1 - smoothstep(0.25, 0.75, n18)) * (1 - snow) * near;
+    r -= 12 * gully;
+    g -= 14 * gully;
+    b -= 16 * gully;
+    // Varied crust and tint on the snow, so the tongues are not flat.
+    const crust = (n9 - 0.5) * 16 * snow * near;
+    const tint = (n45 - 0.5) * 8 * snow;
+    r += crust + tint;
+    g += crust * 1.1 + tint;
+    b += crust * 1.2 + tint;
+    // Moonlit lip: the crest catches the moon, brightest just under the
+    // summit and fading into the snow below.
+    const lip = smoothstep(t - 8, t - 1.5, y) * (0.45 + 0.55 * n9) * fade;
+    r = mix(r, RETURN_LIP[0], 0.55 * lip);
+    g = mix(g, RETURN_LIP[1], 0.55 * lip);
+    b = mix(b, RETURN_LIP[2], 0.55 * lip);
+    // Haze to cold blue with distance, as the shaded terrain gets.
+    const hf = hazeFactor(depth, VALLEY_ENV.hazeDensity);
+    r = mix(r, VALLEY_ENV.haze[0], hf);
+    g = mix(g, VALLEY_ENV.haze[1], hf);
+    b = mix(b, VALLEY_ENV.haze[2], hf);
+    return [clamp(r, 4, 232), clamp(g, 4, 232), clamp(b, 4, 232)];
+  };
+  const wallNormals = [[0, 0, -1], [0, 0, -1], [0, 0, -1], [0, 0, -1]];
   for (let x = x1; x < x0; x += dx) {
     const xa = x;
     const xb = Math.min(x + dx, x0);
@@ -335,16 +402,19 @@ function cliffReturn() {
     const tb = topAt(xb);
     const snowA = Math.min(ta, ta * 0.7 + 3);
     const snowB = Math.min(tb, tb * 0.7 + 3);
-    // Rock body up to the snow line, in shadowed slate so the return reads as
-    // a closing wall rather than a lit slab.
+    // The rock body and the snowy summit band keep their geometry, but both
+    // quads carry the same unit normals and the same continuous surface.
     faces.push({
       pts: [[xb, 0, zEnd], [xa, 0, zEnd], [xa, snowA, zEnd], [xb, snowB, zEnd]],
       colour: RETURN_ROCK,
+      normals: wallNormals,
+      surface: wallSurface,
     });
-    // Snowy sloped summit band on top.
     faces.push({
       pts: [[xb, snowB, zEnd], [xa, snowA, zEnd], [xa, ta, zEnd], [xb, tb, zEnd]],
       colour: SNOW,
+      normals: wallNormals,
+      surface: wallSurface,
     });
     // A sloping snowy talus at the base, leaning out towards the camera so the
     // foot of the wall is grounded rather than a hard 90-degree corner. Wound
@@ -355,7 +425,6 @@ function cliffReturn() {
       colour: BANK_SNOW,
     });
   }
-  addReturnSpurs(faces, zEnd, topAt);
   addTalusSkirt(faces);
   addFootBank(faces, zEnd);
   return faces;
@@ -416,29 +485,6 @@ function addTalusSkirt(faces) {
   // and a deterministic per-pixel surface. Streaks and snow keep their own
   // colours; geometry and face order unchanged.
   slateFaces(faces.filter((f) => f.colour === TALUS_SLAB));
-}
-
-// Stepped tapered rock spurs that break the return's straight silhouette near
-// the corner. Each is two stacked triangles (wound -Z like the wall) rising in
-// steps above the summit, so the skyline is not a clean box edge.
-function addReturnSpurs(faces, zEnd, topAt) {
-  for (let k = 0; k < 6; k++) {
-    const x = -8 - k * 26 - 9 * hash2(k, 111);
-    const t = topAt(x);
-    const h = 5 + 9 * hash2(k, 113);
-    const w = 4 + 6 * hash2(k, 117);
-    // Lower step (wound -Z: right-to-left base so the normal points -Z).
-    faces.push({
-      pts: [[x + w, t, zEnd], [x - w, t, zEnd], [x, t + h, zEnd]],
-      colour: RETURN_ROCK,
-    });
-    // Upper step, narrower and higher, so the spur is stepped and tapered.
-    faces.push({
-      pts: [[x + w * 0.55, t + h * 0.45, zEnd], [x - w * 0.55, t + h * 0.45, zEnd],
-            [x, t + h * 1.35, zEnd]],
-      colour: RETURN_ROCK,
-    });
-  }
 }
 
 // A snowbank with clustered dark firs and a varied ice edge grounding the foot
