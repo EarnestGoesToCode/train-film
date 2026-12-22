@@ -6,6 +6,12 @@ import { faceNormal, faceCentre } from './mesh.js';
 import { worldToCamera } from './camera.js';
 import { dot, sub } from './vec3.js';
 import { fillPolygon } from './raster.js';
+import {
+  smoothAttributes,
+  clipNearAttrs,
+  drawSmoothFace,
+  acquireZbuf,
+} from './smooth.js';
 
 // Sutherland-Hodgman clip of a camera-space polygon against z >= near.
 function clipNear(pts, near) {
@@ -38,20 +44,34 @@ function clipNear(pts, near) {
 // is filled with id = its index in the faces array + 1, so afterwards ids
 // holds, per pixel, the face seen there (0 = none); the caller clears ids
 // before the call. Returns the number of faces drawn.
+//
+// A face carrying `normals` (one unit vector per point) is drawn with
+// perspective-correct smooth shading instead: its attributes survive the near
+// clip and are interpolated at pixel centres before shade (or the face's
+// `surface`, given after shading) is called per pixel. A face with
+// `depthTest: true` additionally resolves its overlap through a per-pixel
+// z-buffer shared by all depth-tested faces of this call; the other faces
+// keep the painter's order unchanged.
 export function drawFaces(buf, cam, faces, shade = null, ids = null) {
   const items = [];
+  let depthPass = false;
   for (let fi = 0; fi < faces.length; fi++) {
     const face = faces[fi];
     const normal = faceNormal(face);
     const centre = faceCentre(face);
     // Skip faces that point away from the camera.
     if (dot(normal, sub(centre, cam.pos)) >= 0) continue;
-    // Into camera space, then clip against the near plane.
-    const camPts = face.pts.map((p) => worldToCamera(cam, p));
-    const clipped = clipNear(camPts, cam.near);
+    // Into camera space, then clip against the near plane. Smooth faces clip
+    // their attributes along with the position.
+    const smooth =
+      Array.isArray(face.normals) && face.normals.length === face.pts.length;
+    const clipped = smooth
+      ? clipNearAttrs(smoothAttributes(cam, face), cam.near)
+      : clipNear(face.pts.map((p) => worldToCamera(cam, p)), cam.near);
     if (clipped.length < 3) continue;
     const depth = worldToCamera(cam, centre)[2];
-    items.push({ face, fi, normal, centre, clipped, depth });
+    if (face.depthTest) depthPass = true;
+    items.push({ face, fi, normal, centre, clipped, depth, smooth });
   }
 
   // Painter's algorithm: farthest first. A face may carry a sortBias
@@ -61,7 +81,23 @@ export function drawFaces(buf, cam, faces, shade = null, ids = null) {
   const sortDepth = (item) => item.depth - (item.face.sortBias || 0);
   items.sort((a, b) => sortDepth(b) - sortDepth(a));
 
+  // One reusable z-buffer per call, for the opted-in opaque triangles only.
+  const zbuf = depthPass ? acquireZbuf(buf.width, buf.height) : null;
+
   for (const item of items) {
+    if (item.smooth) {
+      drawSmoothFace(
+        buf,
+        cam,
+        item.face,
+        item.clipped,
+        shade,
+        ids,
+        item.fi + 1,
+        item.face.depthTest ? zbuf : null,
+      );
+      continue;
+    }
     const pts = item.clipped.map(([xc, yc, zc]) => [
       cam.width / 2 + (cam.focal * xc) / zc,
       cam.height / 2 - (cam.focal * yc) / zc,
