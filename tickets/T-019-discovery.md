@@ -22,3 +22,6 @@ node --test test/discovery.test.js
 
 ## Notes from the director
 Read only crew/dispatch.mjs and these requirements. Use built-in Node APIs. Keep tool output short, test, commit and report.
+
+### Send-back 1
+Require literal equality for the full tagged name, rejecting qwen4:35b-a3b:extra (fix the suffix test). Give /api/show its own 5s signal. The child close callback drops the signal argument, so a killed child could restart. Propagate it to the retry guard and clear child after close. Require successful git status before retry. Treat unparseable nonempty log lines and mixed unrelated errors as unsafe for retry. Update the matching tests. Keep the rest unchanged.
