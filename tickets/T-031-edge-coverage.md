@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-031: Correct edge coverage and reduce smooth-shading overhead
 
