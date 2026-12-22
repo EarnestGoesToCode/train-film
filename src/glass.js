@@ -17,6 +17,7 @@ import { vnoise } from './noise.js';
 import { coachX } from './timeline.js';
 import { coachSway, swayPoint } from './sway.js';
 import { sub, cross, dot, normalize } from './vec3.js';
+import { shadePaneLight } from './pane-light.js';
 
 // The entry bay and the night panes, in world metres — the same numbers
 // train.js and cabin.js build them with, so the glass sits on the real glass.
@@ -47,6 +48,12 @@ const AMBER_A = 0.58;
 // detail never crawls on a far pane.
 const FERN_D0 = 6;
 const FERN_D1 = 14;
+
+// The ordinary bay light's fine detail (pleats, glint) fades out between
+// these lens distances, so a far bay keeps its pool and gasket but loses the
+// fine stuff first.
+const BAY_D0 = 8;
+const BAY_D1 = 50;
 
 // The tunnel beat: the moving exterior light stops at 28 s and the centre of
 // the glass is near black by 28.7 s.
@@ -245,9 +252,22 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
   const d = layer.data;
   const w = cam.width;
   const h = cam.height;
+  // The ordinary bay light is an exterior-only effect, exactly like the bay
+  // overlay: with the lens inside the compartment there is no exterior glass
+  // to light, and the selected opening is never tagged, so it stays clear.
+  const outside = !lensInside(cam, coachX(t));
+  // The pane light's frame constants, hoisted once for the whole pass; the
+  // per-bay side and detail are rewritten below.
+  const kl = {
+    amt: 1,
+    ang: Math.atan2(cam.forward[0], cam.forward[2]),
+    side: 1,
+    detail: 1,
+  };
   for (let fi = 0; fi < faces.length; fi++) {
     const face = faces[fi];
-    if (!face.night) continue;
+    const lit = outside && face.bayBase === true;
+    if (!face.night && !lit) continue;
     const id = fi + 1;
     // The pane's wall-local frame, so the frost is anchored to the glass and
     // not to the projected box. A pane whose corners are not a quad is out.
@@ -255,11 +275,20 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     if (pts.length < 4) continue;
     const q = quadFrame(pts[0], pts[1], pts[3]);
     if (!q) continue;
-    // The corner ice on this pane fades with the lens distance to it.
+    // The lens distance to this pane's centre, shared by the corner ice and
+    // the bay light's detail fade.
     const mx = (pts[0][0] + pts[2][0]) / 2 - cam.pos[0];
     const my = (pts[0][1] + pts[2][1]) / 2 - cam.pos[1];
     const mz = (pts[0][2] + pts[2][2]) / 2 - cam.pos[2];
-    k.fern = 1 - smoothstep(FERN_D0, FERN_D1, Math.sqrt(mx * mx + my * my + mz * mz));
+    const dist = Math.sqrt(mx * mx + my * my + mz * mz);
+    k.fern = 1 - smoothstep(FERN_D0, FERN_D1, dist);
+    if (lit) {
+      // The curtain hangs on the side the bay's seed picks, and the fine
+      // detail fades out over the bay's distance.
+      const seed = face.bayTag.seed;
+      kl.side = seed % 2 === 0 ? 1 : -1;
+      kl.detail = 1 - smoothstep(BAY_D0, BAY_D1, dist);
+    }
     // Project the pane's corners; a pane with a corner behind the lens is out.
     let minX = Infinity;
     let maxX = -Infinity;
@@ -290,10 +319,23 @@ function drawPaneGlass(layer, cam, faces, ids, t) {
     for (let yy = y0; yy <= y1; yy++) {
       const row = yy * w;
       for (let xx = x0; xx <= x1; xx++) {
-        if (ids[row + xx] !== id) continue;
-        const uv = quadUV(cam, q, xx + 0.5, yy + 0.5);
-        if (!uv) continue;
-        shadePane(d, (row + xx) * 4, uv[0], uv[1], k);
+        const i4 = (row + xx) * 4;
+        if (lit) {
+          // Mask to this bay's own tagged faces: the frontmost face at the
+          // pixel must carry the same bay tag, so the frame and the
+          // neighbouring bays stay untouched and occlusion still holds. The
+          // pane's u runs right-to-left in its own winding, so flip it to put
+          // 0 at the left edge, as the light expects.
+          if (faces[ids[row + xx] - 1]?.bayTag !== face.bayTag) continue;
+          const uv = quadUV(cam, q, xx + 0.5, yy + 0.5);
+          if (!uv) continue;
+          shadePaneLight(d, i4, 1 - uv[0], uv[1], kl);
+        } else {
+          if (ids[row + xx] !== id) continue;
+          const uv = quadUV(cam, q, xx + 0.5, yy + 0.5);
+          if (!uv) continue;
+          shadePane(d, i4, uv[0], uv[1], k);
+        }
       }
     }
   }

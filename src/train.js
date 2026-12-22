@@ -339,13 +339,19 @@ function bayFaces(lx, z, open, seed) {
     faces.push(quadZ(x0, x1, y1 - 0.14, y1, z, SHADE_TOP, B.shadeTop));
     // The narrow vertical divider, off centre so the warm centre stays clear.
     faces.push(quadZ(lx - 0.39, lx - 0.34, y0, y1, z, DIV_C, B.div));
-    // Varied curtains or seat-back silhouettes along the lower edge.
+    // Varied curtains or seat-back silhouettes along the lower edge, each
+    // with a shallow rounded top instead of a square block.
     for (const d of bayDressing(seed)) {
       faces.push(
-        quadZ(x0 + d.off, x0 + d.off + d.wa, y0, y0 + d.h, z,
+        roundedTopZ(x0 + d.off, x0 + d.off + d.wa, y0, y0 + d.h, z,
           d.top ? SIL_A : SIL_B, B.sil),
       );
     }
+    // One shared tag over the bay's seven faces, so the glass pass can find
+    // them all from any one of them; the amber fill is the bay's base quad.
+    const bayTag = { seed };
+    for (const f of faces) f.bayTag = bayTag;
+    faces[0].bayBase = true;
   }
   // The frame group, on every bay and on the opening alike.
   faces.push(...bandZ(x0, x1, y0, y1, 0.18, z, GASKET, B.gasket));
