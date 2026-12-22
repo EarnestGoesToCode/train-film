@@ -17,6 +17,8 @@
 // data is sent, nothing on the system is changed, and there are no
 // dependencies. Importing this file does nothing: the CLI runs only when
 // this file is the entry point.
+import { request as nodeHttpRequest } from 'node:http';
+
 export const API_URL = 'http://127.0.0.1:11434/api/chat';
 export const MODEL = 'qwen4:35b-a3b';
 export const NUM_CTX = 131072; // the 128K window, tokens per request
@@ -105,27 +107,46 @@ export function summarize({ label, requestedTokens, response, startedMs, finishe
   };
 }
 
-// One loopback POST with redirects disabled and a hard time limit. Throws on
-// any API error or transport failure.
-export async function chat(body, { timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
-  let res;
+// One loopback POST to the fixed endpoint with a hard time limit. Uses
+// node:http rather than fetch: fetch enforces a 300 s response-header
+// deadline that two 130k-token prompts can exceed before Ollama sends
+// headers, and node:http does not follow redirects, so there are none to
+// disable. Throws on any transport failure, non-2xx status or invalid
+// JSON. The `request` transport is injectable for offline tests.
+export async function chat(body, { timeoutMs = REQUEST_TIMEOUT_MS, request = nodeHttpRequest } = {}) {
+  const payload = JSON.stringify(body);
+  let statusCode;
+  let bodyText;
   try {
-    res = await fetch(API_URL, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(body),
-      redirect: 'manual',
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+    ({ statusCode, bodyText } = await new Promise((resolve, reject) => {
+      const req = request(API_URL, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'content-length': Buffer.byteLength(payload),
+        },
+        signal: AbortSignal.timeout(timeoutMs),
+      }, (res) => {
+        let text = '';
+        res.setEncoding('utf8');
+        res.on('data', (chunk) => { text += chunk; });
+        res.on('error', reject);
+        res.on('end', () => resolve({ statusCode: res.statusCode, bodyText: text }));
+      });
+      req.on('error', reject);
+      req.end(payload);
+    }));
   } catch (err) {
     throw new Error(`request to ${API_URL} failed: ${err?.message ?? err}`);
   }
-  if (!res.ok) {
-    let detail = '';
-    try { detail = (await res.text()).slice(0, 200); } catch {}
-    throw new Error(`API error: HTTP ${res.status} from ${API_URL}${detail ? `: ${detail}` : ''}`);
+  if (statusCode < 200 || statusCode >= 300) {
+    throw new Error(`API error: HTTP ${statusCode} from ${API_URL}${bodyText ? `: ${bodyText.slice(0, 200)}` : ''}`);
   }
-  return res.json();
+  try {
+    return JSON.parse(bodyText);
+  } catch {
+    throw new Error(`API error: invalid JSON from ${API_URL}: ${bodyText.slice(0, 200)}`);
+  }
 }
 
 async function runOne(label, tokens, word) {

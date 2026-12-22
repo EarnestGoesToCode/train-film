@@ -1,24 +1,64 @@
 // Tests for crew/benchmark.mjs: request options, distinct prompts, argument
-// bounds and throughput arithmetic, all offline. node:test and
-// node:assert/strict only; no request is ever sent.
+// bounds, throughput arithmetic and the chat transport, all offline.
+// node:test, node:assert/strict and node:events only; no request is sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
 
 const bm = await import('../crew/benchmark.mjs');
 
-test('importing the module sends no request', async () => {
-  const original = globalThis.fetch;
-  let called = false;
-  globalThis.fetch = () => {
-    called = true;
-    throw new Error('fetch must not run on import');
-  };
-  try {
-    await import('../crew/benchmark.mjs');
-  } finally {
-    globalThis.fetch = original;
+// A stand-in for node:http's request. It records the call, then, on end(),
+// either fails the request, or hands back a fake response that streams the
+// given body (or fails mid-stream). Enough of the ClientRequest/IncomingMessage
+// surface for chat() to exercise without a live Ollama.
+function fakeTransport({ statusCode = 200, body = '', requestError = null, responseError = null } = {}) {
+  const calls = [];
+  function transport(url, options, callback) {
+    calls.push({ url, options });
+    const req = new EventEmitter();
+    req.end = () => {
+      queueMicrotask(() => {
+        if (requestError) {
+          req.emit('error', requestError);
+          return;
+        }
+        const res = new EventEmitter();
+        res.statusCode = statusCode;
+        res.setEncoding = () => {};
+        callback(res);
+        if (responseError) {
+          res.emit('error', responseError);
+          return;
+        }
+        res.emit('data', body);
+        res.emit('end');
+      });
+    };
+    return req;
   }
-  assert.equal(called, false);
+  transport.calls = calls;
+  return transport;
+}
+
+test('importing the module is inert: the CLI guard keeps main from running', async () => {
+  // A plain re-import is served from the ESM cache and would not re-run the
+  // module body, so a cache-busting query string forces a fresh evaluation.
+  // The only code that does I/O is main(), reached solely through the CLI
+  // guard; if it ran on import it would log, so a silent import proves the
+  // guard held and no request was made.
+  const logged = [];
+  const origLog = console.log;
+  const origErr = console.error;
+  console.log = (...args) => logged.push(args);
+  console.error = (...args) => logged.push(args);
+  try {
+    const fresh = await import('../crew/benchmark.mjs?inert-check');
+    assert.equal(typeof fresh.chat, 'function');
+  } finally {
+    console.log = origLog;
+    console.error = origErr;
+  }
+  assert.deepEqual(logged, [], 'importing must not run the CLI or log anything');
 });
 
 test('the request body pins the endpoint, model and options', () => {
@@ -101,4 +141,51 @@ test('summarize fails on missing counts and on a prompt under 90%', () => {
   );
   const ok = bm.summarize({ ...base, response: { prompt_eval_count: 900, eval_count: 1, eval_duration: 1e9 } });
   assert.equal(ok.wallTokensPerSec, 901); // 901 tokens in 1 s
+});
+
+test('chat posts JSON to the fixed endpoint and preserves the counts', async () => {
+  const payload = { prompt_eval_count: 4096, eval_count: 128, eval_duration: 2e9, done: true };
+  const transport = fakeTransport({ statusCode: 200, body: JSON.stringify(payload) });
+  const result = await bm.chat(bm.requestBody(4096, 'bench'), { request: transport });
+  assert.deepEqual(result, payload); // counts survive the round trip
+  assert.equal(result.prompt_eval_count, 4096);
+  assert.equal(result.eval_count, 128);
+  const call = transport.calls[0];
+  assert.equal(call.url, bm.API_URL);
+  assert.equal(call.options.method, 'POST');
+  assert.equal(call.options.headers['content-type'], 'application/json');
+  assert.equal(call.options.headers['content-length'], Buffer.byteLength(JSON.stringify(bm.requestBody(4096, 'bench'))));
+  assert.ok(call.options.signal instanceof AbortSignal, 'a hard timeout signal is attached');
+});
+
+test('chat rejects on a non-2xx status', async () => {
+  const transport = fakeTransport({ statusCode: 500, body: 'boom' });
+  await assert.rejects(
+    bm.chat(bm.requestBody(256, 'bench'), { request: transport }),
+    /HTTP 500/,
+  );
+});
+
+test('chat rejects on invalid JSON', async () => {
+  const transport = fakeTransport({ statusCode: 200, body: 'not json{' });
+  await assert.rejects(
+    bm.chat(bm.requestBody(256, 'bench'), { request: transport }),
+    /invalid JSON/,
+  );
+});
+
+test('chat rejects when the request itself errors', async () => {
+  const transport = fakeTransport({ requestError: new Error('socket hang up') });
+  await assert.rejects(
+    bm.chat(bm.requestBody(256, 'bench'), { request: transport }),
+    /request to .* failed/,
+  );
+});
+
+test('chat rejects when the response stream errors', async () => {
+  const transport = fakeTransport({ responseError: new Error('aborted') });
+  await assert.rejects(
+    bm.chat(bm.requestBody(256, 'bench'), { request: transport }),
+    /request to .* failed/,
+  );
 });
