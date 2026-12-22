@@ -18,6 +18,7 @@
 import { box } from './mesh.js';
 import { noseX, coachX } from './timeline.js';
 import { hash2 } from './color.js';
+import { wallBands, bandedWall, enamelSurface, steelSurface } from './enamel.js';
 
 // --- the one set of numbers (unchanged: timeline, bays, dimensions) ---
 const HALF_W = 1.6; // half the 3.2 m width
@@ -156,17 +157,132 @@ function discZ(cx, cy, r, n, z, colour, bias) {
   return { pts, colour, sortBias: bias };
 }
 
-// The sloped snowy bevel along one roof shoulder, one segment, facing up and
-// outwards. `s` is -1 for the -Z side, +1 for the +Z side.
-function bevelZ(xa, xb, s, colour, bias) {
-  const y0 = CEIL - 0.02;
-  const y1 = CEIL + 0.16;
-  const z0 = s * HALF_W;
-  const z1 = s * 1.34;
-  const pts = s < 0
-    ? [[xa, y0, z0], [xb, y0, z0], [xb, y1, z1], [xa, y1, z1]]
-    : [[xa, y0, z0], [xa, y1, z1], [xb, y1, z1], [xb, y0, z0]];
-  return { pts, colour, sortBias: bias };
+// A flat n-gon disc at fixed x, facing +X (the direction of travel), centred
+// on (cy, cz) in the y-z plane: the circular headlamp bezel. Points run so the
+// normal points +X, out of the nose.
+function discX(cy, cz, r, n, x, colour, bias, emissive = false) {
+  const pts = [];
+  for (let i = 0; i < n; i++) {
+    const a = (2 * Math.PI * i) / n;
+    pts.push([x, cy + r * Math.cos(a), cz + r * Math.sin(a)]);
+  }
+  const face = { pts, colour, sortBias: bias };
+  if (emissive) face.emissive = true;
+  return face;
+}
+
+// --- the rolled profiles, the rounded nose and the headlamp ---
+// The roof shoulder, the cab roof and the nose are no longer hard rectangular
+// edges: each is a continuous rolled profile of ROLL_SPANS smooth arc faces
+// carrying per-point normals and an enamel/steel surface, so the sheen rides
+// with the car and varies with view and normal. All are wound so faceNormal
+// points outwards, towards the -Z camera.
+
+// The number of arc spans in one rolled profile.
+const ROLL_SPANS = 6;
+
+// The rolled roof shoulder of one car: a quarter-round roll from the body wall
+// (z = -HALF_W at the ceiling) up and inward to the roof, as ROLL_SPANS smooth
+// arc faces with a steel sheen anchored at the car origin `originX`. The near
+// (-Z) shoulder only; the far side is culled from the camera always.
+function rolledShoulder(xa, xb, originX) {
+  const faces = [];
+  const surface = steelSurface(originX);
+  const rise = 0.5;
+  const reach = 0.25;
+  for (let i = 0; i < ROLL_SPANS; i++) {
+    const a0 = (Math.PI / 2) * (i / ROLL_SPANS);
+    const a1 = (Math.PI / 2) * ((i + 1) / ROLL_SPANS);
+    const ya = CEIL + rise * Math.sin(a0);
+    const za = -HALF_W + reach * (1 - Math.cos(a0));
+    const yb = CEIL + rise * Math.sin(a1);
+    const zb = -HALF_W + reach * (1 - Math.cos(a1));
+    const na = [0, Math.sin(a0), -Math.cos(a0)];
+    const nb = [0, Math.sin(a1), -Math.cos(a1)];
+    faces.push({
+      pts: [[xb, ya, za], [xa, ya, za], [xa, yb, zb], [xb, yb, zb]],
+      normals: [na, na, nb, nb],
+      colour: SNOW,
+      surface,
+      sortBias: B.seam,
+    });
+  }
+  return faces;
+}
+
+// The rolled edge of the rectangular cab roof: a quarter-round rounding the
+// cab roof's top -Z corner, from the roof top (normal +Y) down the cab side
+// (normal -Z), as ROLL_SPANS smooth arc faces with a steel sheen.
+function cabRoofRoll(xa, xb, originX) {
+  const faces = [];
+  const surface = steelSurface(originX);
+  const R = 0.15;
+  const yTop = 36.4;
+  const zSide = -1.1;
+  for (let i = 0; i < ROLL_SPANS; i++) {
+    const a0 = (Math.PI / 2) * (i / ROLL_SPANS);
+    const a1 = (Math.PI / 2) * ((i + 1) / ROLL_SPANS);
+    const ya = yTop - R + R * Math.cos(a0);
+    const za = zSide + R - R * Math.sin(a0);
+    const yb = yTop - R + R * Math.cos(a1);
+    const zb = zSide + R - R * Math.sin(a1);
+    const na = [0, Math.cos(a0), -Math.sin(a0)];
+    const nb = [0, Math.cos(a1), -Math.sin(a1)];
+    faces.push({
+      pts: [[xa, ya, za], [xb, ya, za], [xb, yb, zb], [xa, yb, zb]],
+      normals: [na, na, nb, nb],
+      colour: ROOF,
+      surface,
+      sortBias: B.seam,
+    });
+  }
+  return faces;
+}
+
+// The rounded front nose: a quarter-round rounding the engine's leading -Z
+// vertical edge, from the nose front (normal +X) around to the side (normal
+// -Z), as ROLL_SPANS smooth arc faces with an enamel sheen anchored at the
+// engine centre. Gives the nose its depth instead of a flat rectangular
+// corner. `nx` is the engine nose x, `originX` the sheen anchor.
+function noseRound(nx, originX) {
+  const faces = [];
+  const surface = enamelSurface(originX);
+  const R = 0.34;
+  const y0 = FLOOR;
+  const y1 = 35.2;
+  for (let i = 0; i < ROLL_SPANS; i++) {
+    const a0 = (Math.PI / 2) * (i / ROLL_SPANS);
+    const a1 = (Math.PI / 2) * ((i + 1) / ROLL_SPANS);
+    const x0 = nx - R + R * Math.cos(a0);
+    const z0 = -HALF_W + R - R * Math.sin(a0);
+    const x1 = nx - R + R * Math.cos(a1);
+    const z1 = -HALF_W + R - R * Math.sin(a1);
+    const n0 = [Math.cos(a0), 0, -Math.sin(a0)];
+    const n1 = [Math.cos(a1), 0, -Math.sin(a1)];
+    faces.push({
+      pts: [[x0, y0, z0], [x1, y0, z1], [x1, y1, z1], [x0, y1, z0]],
+      normals: [n0, n1, n1, n0],
+      colour: BODY,
+      surface,
+      sortBias: B.seam,
+    });
+  }
+  return faces;
+}
+
+// The recessed, layered circular headlamp bezel at the beam origin: a dark
+// backing, a metal bezel ring, an inner recess and the bright emissive lamp,
+// all circular (24 sides) and layered a touch proud of the nose. Facing +X,
+// the direction of the beam.
+function headlampFaces(nx) {
+  const cy = 33.9;
+  const cz = 0;
+  return [
+    discX(cy, cz, 0.52, 24, nx + 0.002, [12, 14, 20], B.detail),
+    discX(cy, cz, 0.44, 24, nx + 0.008, FRAME, B.detail + 0.01),
+    discX(cy, cz, 0.36, 24, nx + 0.014, GASKET2, B.detail + 0.02),
+    discX(cy, cz, 0.28, 24, nx + 0.02, LAMP, B.detail + 0.03, true),
+  ];
 }
 
 // --- the window bay ---
@@ -252,16 +368,19 @@ function wallSpans(cx) {
 function nearWallFaces(cx, open) {
   const faces = [];
   const z = -HALF_W;
+  // The wall carries the enamel vertical bands: occluded below the sills, the
+  // body midtone exactly through the middle, a cold sky lift at the top.
+  const bands = wallBands(BODY, FLOOR, CEIL, 10);
   for (const [xa, xb] of wallSpans(cx)) {
     if (open && xa === cx - 1) {
       const ox0 = cx - BAY_W / 2;
       const ox1 = cx + BAY_W / 2;
-      faces.push(quadZ(xa, ox0, FLOOR, CEIL, z, BODY));
-      faces.push(quadZ(ox1, xb, FLOOR, CEIL, z, BODY));
-      faces.push(quadZ(ox0, ox1, FLOOR, BAY_Y - BAY_H / 2, z, BODY));
-      faces.push(quadZ(ox0, ox1, BAY_Y + BAY_H / 2, CEIL, z, BODY));
+      faces.push(...bandedWall(xa, ox0, FLOOR, CEIL, z, bands));
+      faces.push(...bandedWall(ox1, xb, FLOOR, CEIL, z, bands));
+      faces.push(...bandedWall(ox0, ox1, FLOOR, BAY_Y - BAY_H / 2, z, bands));
+      faces.push(...bandedWall(ox0, ox1, BAY_Y + BAY_H / 2, CEIL, z, bands));
     } else {
-      faces.push(quadZ(xa, xb, FLOOR, CEIL, z, BODY));
+      faces.push(...bandedWall(xa, xb, FLOOR, CEIL, z, bands));
     }
   }
   return faces;
@@ -285,14 +404,15 @@ function trimFaces(cx) {
 }
 
 // --- the running gear ---
-// One bogie: a dark box, circular flanged wheel discs on the near side and
-// dimensional spring coils between the wheels and the sill.
+// One bogie: a dark box, circular flanged wheel discs on the near side (24
+// sides, so the rim reads as a curve at size) and dimensional spring coils
+// between the wheels and the sill. The springs are the existing suspension.
 function bogieFaces(cx) {
   const faces = box([cx - 1.6, 32, -1.2], [cx + 1.6, FLOOR, 1.2], BOGEY);
   for (const wx of [cx - 1.05, cx + 1.05]) {
-    faces.push(discZ(wx, 32.32, 0.46, 10, -1.26, FLANGE, B.wheel));
-    faces.push(discZ(wx, 32.32, 0.4, 10, -1.27, WHEEL, B.wheel + 0.01));
-    faces.push(discZ(wx, 32.32, 0.15, 6, -1.28, HUB, B.wheel + 0.02));
+    faces.push(discZ(wx, 32.32, 0.46, 24, -1.26, FLANGE, B.wheel));
+    faces.push(discZ(wx, 32.32, 0.4, 24, -1.27, WHEEL, B.wheel + 0.01));
+    faces.push(discZ(wx, 32.32, 0.15, 12, -1.28, HUB, B.wheel + 0.02));
     for (let i = 0; i < 3; i++) {
       faces.push(
         quadZ(wx - 0.16, wx + 0.16, 32.35 + i * 0.06, 32.39 + i * 0.06, -1.24,
@@ -324,12 +444,14 @@ function coachFaces(cx, isFirst, seed) {
     const baySeed = seed * 1000 + (k + 4);
     faces.push(...bayFaces(cx + 2 * k, -HALF_W, isFirst && k === 0, baySeed));
   }
-  // The trim, the roof, the shoulder bevels and the sill (also segmented, so
+  // The trim, the roof, the rolled shoulders and the sill (also segmented, so
   // no long face can paint over a nearer trim piece).
   faces.push(...trimFaces(cx));
   faces.push(...box([x0, CEIL, -1.35], [x1, CEIL + 0.5, 1.35], ROOF));
+  // The rolled roof shoulder: six smooth arc spans per wall span, with a
+  // steel sheen anchored at the car centre.
   for (const [xa, xb] of wallSpans(cx)) {
-    faces.push(bevelZ(xa, xb, -1, SNOW, B.seam));
+    faces.push(...rolledShoulder(xa, xb, cx));
   }
   for (let k = 0; k < 10; k++) {
     faces.push(quadZ(x0 + 2 * k, x0 + 2 * k + 2, 32.4, FLOOR, -HALF_W, SILL));
@@ -374,15 +496,35 @@ function engineFaces(nx) {
   const faces = [];
   const x0 = nx - COACH_LEN;
   const x1 = nx;
-  // The body: top, far side and ends as quads; the near side in 2 m segments.
+  // The body: top, far side and ends; the near side in 2 m segments. The top's
+  // -Z edge is rolled off with the nose arc (the same six spans noseRound uses)
+  // so the leading corner is not square, and the front end cap is trimmed to
+  // begin at z = -HALF_W + 0.34 so it does not cover the nose round either.
+  const noseArc = [];
+  for (let i = 0; i <= 6; i++) {
+    const a = (Math.PI / 2) * (i / 6);
+    noseArc.push([nx - 0.34 + 0.34 * Math.cos(a), 35.2, -HALF_W + 0.34 - 0.34 * Math.sin(a)]);
+  }
   faces.push({
-    pts: [[x0, 35.2, -HALF_W], [x0, 35.2, HALF_W], [x1, 35.2, HALF_W], [x1, 35.2, -HALF_W]],
+    pts: [[x0, 35.2, HALF_W], [x1, 35.2, HALF_W], ...noseArc, [x0, 35.2, -HALF_W]],
     colour: BODY,
   });
   faces.push(quadZp(x0, x1, FLOOR, 35.2, HALF_W, BODY));
-  faces.push(...endCaps(x0, x1, FLOOR, 35.2, -HALF_W, HALF_W, BODY));
+  // The rear end cap (full) and the front end cap, trimmed at the nose round.
+  faces.push({
+    pts: [[x0, FLOOR, HALF_W], [x0, 35.2, HALF_W], [x0, 35.2, -HALF_W], [x0, FLOOR, -HALF_W]],
+    colour: BODY,
+  });
+  faces.push({
+    pts: [[x1, FLOOR, -HALF_W + 0.34], [x1, 35.2, -HALF_W + 0.34], [x1, 35.2, HALF_W], [x1, FLOOR, HALF_W]],
+    colour: BODY,
+  });
+  // The near wall, in 2 m segments, carrying the enamel vertical bands; the
+  // last segment stops at nx - 0.34, where the nose round takes over.
+  const bodyBands = wallBands(BODY, FLOOR, 35.2, 10);
   for (let k = 0; k < 10; k++) {
-    faces.push(quadZ(x0 + 2 * k, x0 + 2 * k + 2, FLOOR, 35.2, -HALF_W, BODY));
+    const xb = k === 9 ? nx - 0.34 : x0 + 2 * k + 2;
+    faces.push(...bandedWall(x0 + 2 * k, xb, FLOOR, 35.2, -HALF_W, bodyBands));
   }
   // The raised cab, its -Z side split into four segments.
   const cx0 = nx - 8;
@@ -393,8 +535,44 @@ function engineFaces(nx) {
     const xb = cx0 + (cx1 - cx0) * ((k + 1) / 4);
     faces.push(quadZ(xa, xb, 35.2, 36.1, -1.4, BODY));
   }
-  // A bevelled, snow-dust roof over the cab.
-  faces.push(...box([cx0, 36.1, -1.1], [cx1 + 0.4, 36.4, 1.1], ROOF));
+  // A bevelled, snow-dust roof over the cab, its near top edge rolled smooth.
+  // The roof is no longer a plain box: the top stops at z = -0.95 and the near
+  // wall stops at y = 36.25, so the cabRoofRoll arc is exposed, and both end
+  // caps carry the rolled outline, so no square corner survives.
+  const rx0 = cx0;
+  const rx1 = cx1 + 0.4;
+  const roll = [];
+  for (let i = 0; i <= ROLL_SPANS; i++) {
+    const a = (Math.PI / 2) * (1 - i / ROLL_SPANS);
+    roll.push([36.25 + 0.15 * Math.cos(a), -0.95 - 0.15 * Math.sin(a)]);
+  }
+  // End caps: the y-z outline with the top -Z corner cut by the roll arc.
+  faces.push({
+    pts: [[rx1, 36.1, -1.1], ...roll.map(([y, z]) => [rx1, y, z]), [rx1, 36.4, 1.1], [rx1, 36.1, 1.1]],
+    colour: ROOF,
+  });
+  faces.push({
+    pts: [[rx0, 36.1, 1.1], [rx0, 36.4, 1.1], ...roll.slice().reverse().map(([y, z]) => [rx0, y, z]), [rx0, 36.1, -1.1]],
+    colour: ROOF,
+  });
+  // Top and near wall trimmed to the roll; bottom and far wall full.
+  faces.push({
+    pts: [[rx0, 36.4, -0.95], [rx0, 36.4, 1.1], [rx1, 36.4, 1.1], [rx1, 36.4, -0.95]],
+    colour: ROOF,
+  });
+  faces.push({
+    pts: [[rx0, 36.1, 1.1], [rx0, 36.1, -1.1], [rx1, 36.1, -1.1], [rx1, 36.1, 1.1]],
+    colour: ROOF,
+  });
+  faces.push({
+    pts: [[rx0, 36.1, 1.1], [rx1, 36.1, 1.1], [rx1, 36.4, 1.1], [rx0, 36.4, 1.1]],
+    colour: ROOF,
+  });
+  faces.push({
+    pts: [[rx1, 36.1, -1.1], [rx0, 36.1, -1.1], [rx0, 36.25, -1.1], [rx1, 36.25, -1.1]],
+    colour: ROOF,
+  });
+  faces.push(...cabRoofRoll(cx0, cx1 + 0.4, nx - 10));
   // The raked windscreen backing, then the paired panes a touch proud of it.
   const xb = nx - 0.4;
   const xt = nx - 0.8;
@@ -433,10 +611,12 @@ function engineFaces(nx) {
       faces.push(quadZ(gx, gx + 1.8, 34.2 + i * 0.17, 34.28 + i * 0.17, -HALF_W - 0.012, VENT, 0.05));
     }
   }
-  // The cream lightning stripe, in 2 m segments aligned with the body.
+  // The cream lightning stripe, in 2 m segments aligned with the body; the
+  // last segment stops at nx - 0.34, where the nose round takes over.
   for (let k = 0; k < 10; k++) {
     const xa = x0 + 2 * k;
-    faces.push(quadZ(xa, xa + 2, 33.86, 33.96, -HALF_W - 0.014, CREAM, B.stripe));
+    const xs = k === 9 ? nx - 0.34 : xa + 2;
+    faces.push(quadZ(xa, xs, 33.86, 33.96, -HALF_W - 0.014, CREAM, B.stripe));
   }
   // The access panels: a darker inset with a fine bright top seam, aligned
   // with the body segments.
@@ -444,17 +624,19 @@ function engineFaces(nx) {
     faces.push(quadZ(px, px + 2, 33.1, 34.5, -HALF_W - 0.008, [24, 42, 66], 0.05));
     faces.push(quadZ(px, px + 2, 34.5, 34.54, -HALF_W - 0.01, [120, 140, 168], 0.05));
   }
-  // The handrails, in 2 m segments aligned with the body.
+  // The handrails, in 2 m segments aligned with the body; the last segment
+  // stops at nx - 0.34, where the nose round takes over.
   for (let k = 0; k < 10; k++) {
     const xa = x0 + 2 * k;
-    faces.push(quadZ(xa, xa + 2, 33.02, 33.08, -HALF_W - 0.02, RAIL, 0.05));
+    const xs = k === 9 ? nx - 0.34 : xa + 2;
+    faces.push(quadZ(xa, xs, 33.02, 33.08, -HALF_W - 0.02, RAIL, 0.05));
   }
-  // The bright lamp, low on the nose, facing +X.
-  faces.push({
-    pts: [[nx + 0.02, 33.6, 0.3], [nx + 0.02, 33.6, -0.3], [nx + 0.02, 34.2, -0.3], [nx + 0.02, 34.2, 0.3]],
-    colour: LAMP,
-    emissive: true,
-  });
+  // The recessed, layered circular headlamp bezel at the beam origin, facing
+  // +X, the direction of the beam.
+  faces.push(...headlampFaces(nx));
+  // The rounded front nose: a quarter-round roll off the leading -Z edge,
+  // from the nose front around to the side, with the enamel sheen.
+  faces.push(...noseRound(nx, nx - 10));
   // Wheel bogies.
   faces.push(...bogieFaces(nx - 15));
   faces.push(...bogieFaces(nx - 5));
