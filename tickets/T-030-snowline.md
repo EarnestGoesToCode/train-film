@@ -1,4 +1,4 @@
-Status: in progress (qwen-1)
+Status: done
 
 # T-030: Wrap the rock and soft snowline around the left wall
 
