@@ -132,6 +132,72 @@ test('a face that already carries a surface or normals keeps them', () => {
   assert.equal(g.surface, undefined, 'a surface was attached to a face that had normals');
 });
 
+test('the ceiling and coves share one continuous unit normal field', () => {
+  const cx = coachX(26);
+  const ceiling = [];
+  for (const f of cabinFaces(26, true)) {
+    relightCabinFace(f, cx, 26);
+    if (f.layer !== 1 || !f.normals) continue;
+    let minY = Infinity;
+    for (const p of f.pts) if (p[1] < minY) minY = p[1];
+    if (minY >= 35.85 - 0.36) ceiling.push(f);
+  }
+  assert.ok(ceiling.length >= 12, 'the ceiling and its coves were not all found');
+
+  // Every attached normal is a unit vector.
+  for (const f of ceiling) {
+    for (const nm of f.normals) {
+      assert.ok(
+        Math.abs(Math.hypot(nm[0], nm[1], nm[2]) - 1) < 1e-9,
+        'a ceiling normal is not a unit vector',
+      );
+    }
+  }
+
+  // The cove facets are blended per vertex, not one flat normal each: within a
+  // cove facet the normals are not all equal, they run from straight down at
+  // the cove base to inward horizontal at the wall.
+  let coves = 0;
+  for (const f of ceiling) {
+    let lo = Infinity;
+    let hi = -Infinity;
+    for (const p of f.pts) {
+      if (p[1] < lo) lo = p[1];
+      if (p[1] > hi) hi = p[1];
+    }
+    if (hi - lo <= 0.01) continue; // a flat ceiling slab
+    coves++;
+    const n0 = f.normals[0];
+    let flat = true;
+    for (const nm of f.normals) {
+      if (Math.abs(nm[1] - n0[1]) > 1e-9 || Math.abs(nm[2] - n0[2]) > 1e-9) flat = false;
+    }
+    assert.ok(!flat, 'a cove facet still carries one flat normal');
+  }
+  assert.ok(coves >= 8, 'the cove facets were not found');
+
+  // The normal is a pure function of the vertex position, so faces that meet at
+  // a boundary agree on it there and the gradient has no seam.
+  const byPos = new Map();
+  for (const f of ceiling) {
+    for (let i = 0; i < f.pts.length; i++) {
+      const key = f.pts[i][1].toFixed(6) + ':' + f.pts[i][2].toFixed(6);
+      const nm = f.normals[i];
+      const prev = byPos.get(key);
+      if (prev) {
+        assert.ok(
+          Math.abs(prev[0] - nm[0]) < 1e-9 &&
+            Math.abs(prev[1] - nm[1]) < 1e-9 &&
+            Math.abs(prev[2] - nm[2]) < 1e-9,
+          'ceiling faces disagree on the normal at a shared boundary',
+        );
+      } else {
+        byPos.set(key, nm);
+      }
+    }
+  }
+});
+
 test('nothing is attached before the lens enters', () => {
   // Frame 1500 (25 s) is still outside the opening plane. Attaching normals
   // there would route the cabin through the smooth path and bust the budget, so
@@ -174,10 +240,11 @@ test('the treatment engages smoothly as the lens enters', () => {
   const dev = (out) =>
     Math.abs(out[0] - rgb[0]) + Math.abs(out[1] - rgb[1]) + Math.abs(out[2] - rgb[2]);
 
-  // The lens crosses the opening plane at 25.5 s: the treatment is attached and
-  // engaged but still fading in, and it only reaches full strength at 26 s.
+  // The lens crosses the opening plane at 25.5 s, which is also where the
+  // treatment starts: half a second in it is attached and still fading in, and
+  // it only reaches full strength at 26 s.
   const atEnter = wallFace();
-  relightCabinFace(atEnter, 0, 25.5);
+  relightCabinFace(atEnter, 0, 25.75);
   assert.ok(atEnter.surface, 'no surface was attached as the lens entered');
   const dEnter = dev(atEnter.surface([...rgb], pos, nrm, 4, null));
 

@@ -23,6 +23,8 @@ const CEIL = 35.85;
 const HALF_W = 1.6;
 const WALL_MID = 34.92;
 const SILL_Y = 33.9;
+const COVE_R = 0.35; // radius of the curved ceiling edges (cabin.js COVE_R)
+const CEIL_C = [228, 214, 186]; // the flat ceiling colour the coves match to
 const ENVELOPE = 1; // LAYER.ENVELOPE in cabin.js
 const FURNITURE = 4; // LAYER.FURNITURE in cabin.js
 
@@ -36,10 +38,12 @@ const COAT_HALF_W = 0.32; // the cast shadow's half-width on the wall
 
 // --- the treatment timing ---
 // The smooth path is only paid for once normals are attached, and the lens is
-// outside the opening plane until 25.5 s, so the treatment is held back until
-// the lens enters: skipped before T_ENTER (frame 1500 at 25 s stays on the cheap
-// flat path), faded in gently as the lens crosses, fully read by T_FULL.
-const T_ENTER = 25.3; // skipped before this second; the lens is entering
+// outside the opening plane until 25.5 s (timeline.js T_OPEN), so the treatment
+// is held back until the lens enters: skipped before T_ENTER (frame 1500 at
+// 25 s stays on the cheap flat path), faded in gently as the lens crosses,
+// fully read by T_FULL. T_ENTER sits at the crossing itself, so the costly
+// shading starts exactly when the lens is inside.
+const T_ENTER = 25.5; // skipped before this second; the lens is entering
 const T_FULL = 26.0; // fully engaged by this second
 // Fine detail fades with distance in carriage metres: full within DET_NEAR,
 // gone by DET_FAR.
@@ -155,6 +159,30 @@ function attachNormals(face) {
   nz /= l;
   const normals = [];
   for (let i = 0; i < p.length; i++) normals.push([nx, ny, nz]);
+  face.normals = normals;
+}
+
+// The ceiling and its coves, which a flat normal per facet would cut into four
+// sharply separated stripes on each side. The coves are quarter rounds of
+// COVE_R joining the flat ceiling at |z| = HALF_W - COVE_R to the wall at
+// |z| = HALF_W, so a vertex normal on the arc points from the arc's centre
+// (y = CEIL - COVE_R, z = sign(z) * (HALF_W - COVE_R)) back out: straight down
+// [0,-1,0] at the cove base and inward horizontal at the wall. The normal is a
+// pure function of the vertex position, so facets that meet at a boundary
+// compute the same normal there and the gradient is continuous; each normal is
+// a unit vector by construction.
+function attachCeilNormals(face) {
+  const p = face.pts;
+  const cy = CEIL - COVE_R;
+  const cz = HALF_W - COVE_R;
+  const normals = [];
+  for (let i = 0; i < p.length; i++) {
+    const sz = p[i][2] < 0 ? -1 : 1;
+    const dy = p[i][1] - cy;
+    const dz = p[i][2] - sz * cz;
+    const l = Math.sqrt(dy * dy + dz * dz) || 1;
+    normals.push([0, -dy / l, -dz / l]);
+  }
   face.normals = normals;
 }
 
@@ -280,15 +308,27 @@ export function relightCabinFace(face, cx, t) {
   if (face.surface || face.normals) return face;
   const info = classify(face, cx);
   if (!info) return face;
-  attachNormals(face);
-  if (info.kind === 'wall') {
-    face.surface = makeWallSurface(cx, g, info.wood, info.plusZ);
-  } else if (info.kind === 'ceiling') {
+  if (info.kind === 'ceiling') {
+    // Blend the coves to one continuous gradient, and match their base colour
+    // to the flat ceiling as the treatment engages, so the curved edge does not
+    // jump against it.
+    attachCeilNormals(face);
+    const col = face.colour;
+    face.colour = [
+      col[0] + (CEIL_C[0] - col[0]) * g,
+      col[1] + (CEIL_C[1] - col[1]) * g,
+      col[2] + (CEIL_C[2] - col[2]) * g,
+    ];
     face.surface = makeCeilSurface(g);
-  } else if (info.kind === 'runner') {
-    face.surface = makeRunnerSurface(cx, g);
   } else {
-    face.surface = makeCoatSurface(cx, g, t);
+    attachNormals(face);
+    if (info.kind === 'wall') {
+      face.surface = makeWallSurface(cx, g, info.wood, info.plusZ);
+    } else if (info.kind === 'runner') {
+      face.surface = makeRunnerSurface(cx, g);
+    } else {
+      face.surface = makeCoatSurface(cx, g, t);
+    }
   }
   return face;
 }
