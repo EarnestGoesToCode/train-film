@@ -23,3 +23,6 @@ node --test test/cabin-light.test.js test/carriage.test.js test/belongings.test.
 
 ## Notes from the director
 Only read sed -n '152,171p' src/scene.js and sed -n '20,33p;230,260p;384,409p' src/cabin.js. Then write. Do not re-read other modules or run a baseline. Be efficient in per-pixel arithmetic. If a specific test fails, inspect only that error. Commit once the targeted tests pass.
+
+### Send-back 1
+Two issues. Frame 1519 took 2002.4ms on the first render, 1525 took 1697ms. Move T_ENTER from 25.3 to 25.5 so the costly shading starts at the actual crossing. Keep T_FULL 26.0. The ceiling still shows four sharply separated stripes on each side at 1740 because attachNormals assigns one flat normal per cove facet. In relightCabinFace for ceiling only blend vertex normals from [0,-1,0] at |z|=1.25 to inward horizontal at |z|=1.6 based on the quarter circle radius .35, unit and shared at each boundary; also match the cove base colour to the flat ceiling [228,214,186] as the treatment engages so there is no jump. Add one integrated shared-normal test and adjust only your own T-033 timing tests for the new onset. Read only relevant lines, edit now, run narrow tests and commit. No new files or other exploration.
