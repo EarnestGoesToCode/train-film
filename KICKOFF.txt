@@ -4,10 +4,11 @@ The suite is red on a fresh clone: the tests that need src/scene.js fail,
 because every film writes its own. tickets/T-001 is already written to fix
 exactly that. Start there.
 
-Run ONE worker at a time. Both workers share one local Ollama and one GPU,
-and a 31 GB model with a 32k context does not leave room for a second slot
-on a 48 GB machine: a concurrent dispatch is refused outright with
-"provider.no-route: Model unavailable". Dispatch, wait for the report,
-review, merge, then dispatch the next.
+Two workers may run concurrently on one Ollama Qwen4 model, each in its
+own git worktree with disjoint ticket files; one ticket per worker. Each
+worker gets a 128K OpenCode context budget with automatic compaction.
+Review and merge one at a time. If startup fails with a provider
+discovery retry error, do not assume a memory failure: retry discovery,
+and if the error persists, investigate before redispatching.
 
 Then keep going until the brief is done. Report briefly after each merge.
