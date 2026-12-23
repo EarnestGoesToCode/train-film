@@ -13,6 +13,12 @@ A train leaves a mountain tunnel and crosses a trestle in falling snow. The came
 
 **[Download Night Train (MP4)](https://github.com/EarnestGoesToCode/train-film/releases/download/v2.0.0/Night-Train-V2.mp4)** · 30 seconds · 1280 × 720 · 60 fps · [Release notes](https://github.com/EarnestGoesToCode/train-film/releases/tag/v2.0.0)
 
+## Who built it?
+
+This film tests whether a frontier AI model can direct a shot while local coding agents build it. **Astra in Codex** broke the brief into tasks, reviewed frames and asked for fixes, like [moving a brass rail behind a newspaper](tickets/T-034-newsprint.md).
+
+The two **local workers** were coding agents sharing one **Qwen 4** model on our computer through Ollama. They wrote the JavaScript and tests. The renderer draws every frame from that code.
+
 ## Follow the shot
 
 | Time | What to look for | Source |
